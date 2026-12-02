@@ -19,14 +19,29 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Build Debug APK
+      - name: Check project files
+        run: |
+          echo "Project directory:"
+          pwd
+          echo "Repository files:"
+          ls -la "$GITHUB_WORKSPACE"
+          test -f "$GITHUB_WORKSPACE/settings.gradle.kts"
+
+      - name: Install Gradle
         run: |
           wget -q https://services.gradle.org/distributions/gradle-8.7-bin.zip
           unzip -q gradle-8.7-bin.zip
-          ./gradle-8.7/bin/gradle assembleDebug --no-daemon
+
+      - name: Build Debug APK
+        run: |
+          ./gradle-8.7/bin/gradle \
+            -p "$GITHUB_WORKSPACE" \
+            :app:assembleDebug \
+            --no-daemon
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: PureVideo-Offline-APK
-          path: "**/app/build/outputs/apk/debug/app-debug.apk"
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
