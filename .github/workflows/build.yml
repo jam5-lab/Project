@@ -21,24 +21,12 @@ jobs:
 
       - name: Build Debug APK
         run: |
-          echo "=== Current directory ==="
-          pwd
-          echo "=== Files in repo ==="
-          find . -maxdepth 4 -not -path '*/.*'
           wget -q https://services.gradle.org/distributions/gradle-8.7-bin.zip
           unzip -q gradle-8.7-bin.zip
-          TARGET=$(find . -name "settings.gradle.kts" -o -name "settings.gradle" | head -n 1)
-          if [ -n "$TARGET" ]; then
-            DIR=$(dirname "$TARGET")
-            echo "Building inside: $DIR"
-            (cd "$DIR" && "$GITHUB_WORKSPACE/gradle-8.7/bin/gradle" assembleDebug --no-daemon)
-          else
-            echo "No settings file found, trying root..."
-            ./gradle-8.7/bin/gradle assembleDebug --no-daemon
-          fi
+          ./gradle-8.7/bin/gradle --settings-file settings.gradle.kts assembleDebug --no-daemon
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: PureVideo-Offline-APK
-          path: "**/app/build/outputs/apk/debug/app-debug.apk"
+          path: app/build/outputs/apk/debug/app-debug.apk
