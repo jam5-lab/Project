@@ -19,12 +19,11 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Install Gradle & Build APK
+      - name: Build Debug APK with Gradle 8.7
         run: |
-          pwd
-          ls -la
-          sudo apt-get update && sudo apt-get install -y gradle
-          gradle assembleDebug --no-daemon
+          wget -q https://services.gradle.org/distributions/gradle-8.7-bin.zip
+          unzip -q gradle-8.7-bin.zip
+          ./gradle-8.7/bin/gradle assembleDebug --no-daemon
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
