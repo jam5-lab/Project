@@ -1,82 +1,50 @@
-name: Build Offline APK
+
+name: Diagnose Android Project
 
 on:
+  workflow_dispatch:
   push:
     branches: [ main ]
-  workflow_dispatch:
 
 jobs:
-  build:
+  diagnose:
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
-        with:
-          java-version: '17'
-          distribution: 'temurin'
-
-      - name: Diagnose and fix hidden filenames
+      - name: Inspect app directories
         run: |
           python3 - <<'PY'
           import os
 
-          # Remove invisible zero-width spaces from filenames.
-          for root, dirs, files in os.walk(".", topdown=False):
-              for name in files + dirs:
-                  if "\u200b" in name:
-                      old_path = os.path.join(root, name)
-                      new_name = name.replace("\u200b", "")
-                      new_path = os.path.join(root, new_name)
+          print("=== ROOT FILES ===")
+          for name in os.listdir("."):
+              print(repr(name))
 
-                      if os.path.exists(new_path):
-                          raise RuntimeError(
-                              f"Filename conflict: {old_path} and {new_path}"
-                          )
+          print("\n=== APP DIRECTORIES ===")
 
-                      os.rename(old_path, new_path)
-                      print(f"Renamed: {old_path!r} -> {new_path!r}")
+          for name in os.listdir("."):
+              if name.replace("\u200b", "") == "app":
+                  print(f"\nDirectory: {name!r}")
 
-          # Show the resulting repository structure.
-          for root, dirs, files in os.walk("."):
-              print(root, dirs, files)
+                  path = os.path.join(".", name)
 
-          # Verify essential Gradle files.
-          required = [
-              "settings.gradle.kts",
-              "build.gradle.kts",
-              "gradle.properties",
-              "app/build.gradle.kts"
-          ]
+                  for root, dirs, files in os.walk(path):
+                      print(f"\nFolder: {root!r}")
 
-          for path in required:
-              if not os.path.isfile(path):
-                  raise FileNotFoundError(
-                      f"Required project file missing: {path}"
-                  )
+                      for item in dirs:
+                          print("DIR :", repr(item))
 
-          print("Project files verified successfully.")
+                      for item in files:
+                          print("FILE:", repr(item))
+
+          print("\n=== ROOT GRADLE FILES ===")
+
+          for name in os.listdir("."):
+              if "gradle" in name.lower():
+                  print(repr(name))
+
+          print("\nDiagnosis completed.")
           PY
-
-      - name: Install Gradle
-        run: |
-          wget -q https://services.gradle.org/distributions/gradle-8.7-bin.zip
-          unzip -q gradle-8.7-bin.zip
-
-      - name: Build Debug APK
-        run: |
-          ./gradle-8.7/bin/gradle \
-            -p "$GITHUB_WORKSPACE" \
-            :app:assembleDebug \
-            --no-daemon
-
-      - name: Upload APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: PureVideo-Offline-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-          retention-days: 7
