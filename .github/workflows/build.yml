@@ -26,9 +26,16 @@ jobs:
 
       - name: Build Debug APK
         run: |
-          PROJECT_DIR=$(find . -maxdepth 3 -name "settings.gradle.kts" -exec dirname {} \; | head -n 1)
-          echo "Using project directory: $PROJECT_DIR"
-          gradle -p "$PROJECT_DIR" assembleDebug --no-daemon
+          SETTINGS_FILE=$(find . -maxdepth 5 -name "settings.gradle.kts" -o -name "settings.gradle" | head -n 1)
+          if [ -z "$SETTINGS_FILE" ]; then
+            echo "ERROR: settings.gradle(.kts) not found in repository!"
+            ls -la
+            exit 1
+          fi
+          PROJECT_DIR=$(dirname "$SETTINGS_FILE")
+          echo "Found project at: $PROJECT_DIR"
+          cd "$PROJECT_DIR"
+          gradle assembleDebug --no-daemon
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
