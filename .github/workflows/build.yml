@@ -19,13 +19,47 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Check project files
+      - name: Diagnose and fix hidden filenames
         run: |
-          echo "Project directory:"
-          pwd
-          echo "Repository files:"
-          ls -la "$GITHUB_WORKSPACE"
-          test -f "$GITHUB_WORKSPACE/settings.gradle.kts"
+          python3 - <<'PY'
+          import os
+
+          # Remove invisible zero-width spaces from filenames.
+          for root, dirs, files in os.walk(".", topdown=False):
+              for name in files + dirs:
+                  if "\u200b" in name:
+                      old_path = os.path.join(root, name)
+                      new_name = name.replace("\u200b", "")
+                      new_path = os.path.join(root, new_name)
+
+                      if os.path.exists(new_path):
+                          raise RuntimeError(
+                              f"Filename conflict: {old_path} and {new_path}"
+                          )
+
+                      os.rename(old_path, new_path)
+                      print(f"Renamed: {old_path!r} -> {new_path!r}")
+
+          # Show the resulting repository structure.
+          for root, dirs, files in os.walk("."):
+              print(root, dirs, files)
+
+          # Verify essential Gradle files.
+          required = [
+              "settings.gradle.kts",
+              "build.gradle.kts",
+              "gradle.properties",
+              "app/build.gradle.kts"
+          ]
+
+          for path in required:
+              if not os.path.isfile(path):
+                  raise FileNotFoundError(
+                      f"Required project file missing: {path}"
+                  )
+
+          print("Project files verified successfully.")
+          PY
 
       - name: Install Gradle
         run: |
@@ -45,3 +79,4 @@ jobs:
           name: PureVideo-Offline-APK
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+          retention-days: 7
