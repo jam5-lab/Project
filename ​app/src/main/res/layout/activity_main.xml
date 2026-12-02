@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:gravity="center"
+    android:orientation="vertical"
+    android:padding="24dp">
+
+    <TextView
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="PureVideo Offline"
+        android:textSize="24sp"
+        android:textStyle="bold"
+        android:layout_marginBottom="24dp" />
+
+    <Button
+        android:id="@+id/selectFileBtn"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="اختيار فيديو أو صوت"
+        android:layout_marginBottom="16dp" />
+
+    <RadioGroup
+        android:id="@+id/outputModeGroup"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center"
+        android:layout_marginBottom="20dp">
+
+        <RadioButton
+            android:id="@+id/modeVideo"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:checked="true"
+            android:text="فيديو (MP4)"
+            android:layout_marginEnd="24dp" />
+
+        <RadioButton
+            android:id="@+id/modeAudio"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="صوت فقط (MP3)" />
+    </RadioGroup>
+
+    <Button
+        android:id="@+id/startProcessBtn"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:text="ابدأ العزل أوفلاين"
+        android:layout_marginBottom="20dp" />
+
+    <TextView
+        android:id="@+id/statusText"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:text="جاهز بدون إنترنت"
+        android:textSize="15sp" />
+
+</LinearLayout>
