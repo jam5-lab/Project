@@ -1,0 +1,60 @@
+name: Test PureVideo Web Prototype
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - "colab/**"
+      - ".github/workflows/web-test.yml"
+  workflow_dispatch:
+
+jobs:
+  web-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install API test dependencies
+        run: python -m pip install --upgrade fastapi uvicorn python-multipart httpx
+
+      - name: Check Python syntax
+        run: python -m py_compile colab/purevideo_colab.py
+
+      - name: Test web page and API basics
+        run: |
+          python - <<'PY'
+          import sys
+          from pathlib import Path
+          sys.path.insert(0, str(Path("colab").resolve()))
+          import purevideo_colab
+          from fastapi.testclient import TestClient
+
+          assert (Path("colab/web/index.html")).is_file()
+          client = TestClient(purevideo_colab.app)
+          page = client.get("/")
+          assert page.status_code == 200
+          assert "PureVideo" in page.text
+          assert "فحص الرابط والجودات" in page.text
+
+          status = client.get("/api/status")
+          assert status.status_code == 200
+          assert status.json()["ok"] is True
+          assert status.json()["link_inspection"] is True
+
+          options = purevideo_colab.quality_options({
+              "formats": [
+                  {"height": 720, "vcodec": "avc1"},
+                  {"height": 1080, "vcodec": "avc1"},
+                  {"height": None, "vcodec": "none"},
+              ]
+          })
+          assert options[0]["value"] == "best"
+          assert {item["value"] for item in options} == {"best", "720", "1080"}
+          print("PureVideo web prototype checks passed.")
+          PY
