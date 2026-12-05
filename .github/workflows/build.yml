@@ -121,7 +121,9 @@ jobs:
                   raise SystemExit("Missing native Demucs engine")
               if "assets/htdemucs_6s.safetensors" not in names:
                   raise SystemExit("Missing bundled Demucs model")
-          print("Verified FFmpegKit classes, Demucs JNI library, and model asset.")
+                        if not any(name.endswith("libpython3.13.so") for name in names if name.startswith("lib/")):
+                  raise SystemExit("Missing embedded Python runtime for on-device yt-dlp")
+          print("Verified FFmpegKit, Demucs JNI/model, and embedded downloader runtime.")
           PY
 
       - name: Upload APK
