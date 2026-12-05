@@ -36,7 +36,8 @@ class MainActivity : AppCompatActivity() {
     private val worker = Executors.newSingleThreadExecutor()
     private val processing = AtomicBoolean(false)
     private var engineReady = false
-    private var selectedFormatIds: List<String> = listOf("best")
+    private var selectedFormatIds: List<String> = emptyList()
+    private var inspectedUrl: String? = null
 
     private val picker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         selectedUri = uri
@@ -158,6 +159,7 @@ class MainActivity : AppCompatActivity() {
                 val title = info.get("title")?.toString().orEmpty()
                 runOnUiThread {
                     selectedFormatIds = ids
+                    inspectedUrl = video
                     qualitySpinner.adapter = ArrayAdapter(
                         this, android.R.layout.simple_spinner_dropdown_item, labels
                     )
@@ -179,8 +181,8 @@ class MainActivity : AppCompatActivity() {
             statusText.text = "أدخلي رابط فيديو صحيحًا أولاً."
             return
         }
-        if (selectedFormatIds.isEmpty()) {
-            statusText.text = "افحصي الرابط أولاً لاستخراج الدقات المتاحة."
+        if (selectedFormatIds.isEmpty() || inspectedUrl != video) {
+            statusText.text = "افحصي هذا الرابط أولاً لاستخراج دقاته المتاحة."
             return
         }
         if (!processing.compareAndSet(false, true)) return
