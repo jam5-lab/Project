@@ -19,6 +19,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import com.arthenica.ffmpegkit.FFmpegKit
 import dev.ffmpegkit_maintained.ytdlp.compat.*
+import com.chaquo.python.Python
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.Executors
@@ -35,6 +36,7 @@ class MainActivity : AppCompatActivity() {
     private val worker = Executors.newSingleThreadExecutor()
     private val processing = AtomicBoolean(false)
     private var engineReady = false
+    private var selectedFormatIds: List<String> = listOf("best")
 
     private val picker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         selectedUri = uri
@@ -108,18 +110,67 @@ class MainActivity : AppCompatActivity() {
         YoutubeDL.init(applicationContext)
     }
 
+    /**
+     * Metadata-only inspection: yt-dlp extracts available progressive formats
+     * without downloading the video bytes.
+     */
     private fun inspectRemoteUrl() {
         val video = linkInput.text.toString().trim()
         if (!video.startsWith("https://") && !video.startsWith("http://")) {
             statusText.text = "أدخلي رابط فيديو صحيحًا يبدأ بـ https:// أو http://"
             return
         }
-        qualitySpinner.adapter = ArrayAdapter(
-            this, android.R.layout.simple_spinner_dropdown_item,
-            listOf("أفضل جودة متاحة مع الصوت")
-        )
-        qualitySpinner.tag = "best"
-        statusText.text = "تم تجهيز الرابط. سيختار yt-dlp أفضل جودة متاحة قابلة للتنزيل."
+        if (!processing.compareAndSet(false, true)) return
+        inspectButton.isEnabled = false
+        statusText.text = "جارٍ فحص الفيديو واستخراج الدقات المتاحة..."
+        worker.execute {
+            try {
+                initializeDownloader()
+                val python = Python.getInstance()
+                val ytDlp = python.getModule("yt_dlp")
+                val options = python.getBuiltins().callAttr("dict")
+                options.put("quiet", true)
+                options.put("no_warnings", true)
+                options.put("skip_download", true)
+                options.put("noplaylist", true)
+                val extractor = ytDlp.callAttr("YoutubeDL", options)
+                val info = extractor.callAttr("extract_info", video, false)
+                val formats = info.get("formats")?.asList().orEmpty()
+                val choices = formats.mapNotNull { format ->
+                    val height = format.get("height")?.toJava(Int::class.javaObjectType) ?: 0
+                    val formatId = format.get("format_id")?.toString().orEmpty()
+                    val audioCodec = format.get("acodec")?.toString().orEmpty()
+                    val videoCodec = format.get("vcodec")?.toString().orEmpty()
+                    val hasAudio = audioCodec.isNotBlank() && audioCodec != "none"
+                    val hasVideo = videoCodec.isNotBlank() && videoCodec != "none"
+                    if (height > 0 && formatId.isNotBlank() && hasAudio && hasVideo) {
+                        Triple(height, formatId, format.get("ext")?.toString().orEmpty())
+                    } else null
+                }.distinctBy { it.second }.sortedByDescending { it.first }
+
+                if (choices.isEmpty()) {
+                    throw IOException("لم يعثر yt-dlp على صيغ فيديو وصوت مدمجة قابلة للتنزيل")
+                }
+                val labels = choices.map { (height, _, ext) ->
+                    "${height}p" + if (ext.isNotBlank()) " · ${ext}" else ""
+                }
+                val ids = choices.map { it.second }
+                val title = info.get("title")?.toString().orEmpty()
+                runOnUiThread {
+                    selectedFormatIds = ids
+                    qualitySpinner.adapter = ArrayAdapter(
+                        this, android.R.layout.simple_spinner_dropdown_item, labels
+                    )
+                    qualitySpinner.setSelection(0)
+                    statusText.text = "تم فحص الفيديو: ${title.ifBlank { "بدون عنوان" }} — ${choices.size} جودة متاحة."
+                }
+            } catch (error: Exception) {
+                showStatus("تعذر فحص الرابط: ${error.message ?: "الرابط غير مدعوم أو يتطلب صلاحية وصول"}")
+            } finally {
+                processing.set(false)
+                runOnUiThread { inspectButton.isEnabled = true }
+            }
+        }
     }
 
     private fun processRemoteUrl() {
@@ -128,11 +179,17 @@ class MainActivity : AppCompatActivity() {
             statusText.text = "أدخلي رابط فيديو صحيحًا أولاً."
             return
         }
+        if (selectedFormatIds.isEmpty()) {
+            statusText.text = "افحصي الرابط أولاً لاستخراج الدقات المتاحة."
+            return
+        }
         if (!processing.compareAndSet(false, true)) return
+        val chosenFormatId = selectedFormatIds.getOrNull(qualitySpinner.selectedItemPosition)
+            ?: selectedFormatIds.first()
         linkProcessButton.isEnabled = false
         inspectButton.isEnabled = false
         startButton.isEnabled = false
-        statusText.text = "جارٍ تنزيل الفيديو مباشرة إلى الهاتف..."
+        statusText.text = "جارٍ تنزيل الفيديو بالجودة المختارة إلى الهاتف..."
         worker.execute {
             var downloaded: File? = null
             try {
@@ -147,9 +204,8 @@ class MainActivity : AppCompatActivity() {
                     addOption("--no-playlist")
                     addOption("--no-mtime")
                     addOption("--no-warnings")
-                    // Select a single combined stream: the bundled downloader does not
-                    // ship a separate FFmpeg binary for merging split video/audio streams.
-                    addOption("-f", "best")
+                    // Select a progressive format (audio + video) to avoid a remote merge.
+                    addOption("-f", chosenFormatId)
                 }
                 val response = YoutubeDL.execute(request) { progress, eta, line ->
                     showStatus("تنزيل الفيديو: ${progress.toInt()}% — ${line.take(100)}")
@@ -161,10 +217,7 @@ class MainActivity : AppCompatActivity() {
                     ?: throw IOException("لم ينتج yt-dlp ملف فيديو قابلًا للمعالجة")
                 showStatus("اكتمل التنزيل. سيبدأ عزل الموسيقى محليًا على الهاتف...")
                 val readyFile = downloaded
-                runOnUiThread {
-                    processing.set(false)
-                    processLocally(null, false, readyFile)
-                }
+                runOnUiThread { processLocally(null, false, readyFile) }
             } catch (error: Exception) {
                 downloaded?.parentFile?.deleteRecursively()
                 finish("تعذر تنزيل الرابط على الهاتف: ${error.message}")
@@ -178,7 +231,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-        private fun processLocally(sourceUri: Uri?, audioOnly: Boolean, downloadedFile: File? = null) {
+    private fun processLocally(sourceUri: Uri?, audioOnly: Boolean, downloadedFile: File? = null) {
         if (!processing.compareAndSet(false, true)) return
         startButton.isEnabled = false
         statusText.text = "جاري تجهيز محرك العزل المحلي..."
