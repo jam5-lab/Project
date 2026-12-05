@@ -62,13 +62,37 @@ async function inspectUrl(){
  $('info').style.display='block';$('urlBtn').disabled=false;setStatus('تم التعرف على الفيديو. اختاري الجودة ثم ابدئي التنزيل والعزل.');
  }catch(e){setStatus('تعذر فحص الرابط: '+e.message)}finally{b.disabled=false}
 }
-async function sendFile(endpoint,form,button,fallback){
- button.disabled=true;setStatus('جارٍ إرسال الملف وبدء المعالجة. اتركي الصفحة مفتوحة...',true);
- try{const r=await fetch(endpoint,{method:'POST',body:form});if(!r.ok)throw new Error(await readError(r));
- setStatus('اكتملت المعالجة. جارٍ تجهيز الملف الناتج...',true);const blob=await r.blob();const disposition=r.headers.get('content-disposition')||'';const match=disposition.match(/filename="?([^";]+)"?/i);const name=match?match[1]:fallback;
- const a=document.createElement('a');const objectUrl=URL.createObjectURL(blob);a.href=objectUrl;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(objectUrl),30000);setStatus('اكتملت العملية وبدأ تنزيل الملف الناتج.');
- }catch(e){setStatus('تعذرت العملية: '+e.message)}finally{button.disabled=false}
+async function waitForJob(jobId,button){
+ try{
+  while(true){
+   await new Promise(resolve=>setTimeout(resolve,2500));
+   const r=await fetch('/api/jobs/'+encodeURIComponent(jobId),{cache:'no-store'});
+   if(!r.ok)throw new Error(await readError(r));
+   const job=await r.json();
+   if(job.state==='failed')throw new Error(job.error||'فشلت المعالجة.');
+   if(job.state==='completed'){
+    setStatus('اكتملت المعالجة. جارٍ تنزيل الملف...',true);
+    const response=await fetch('/api/jobs/'+encodeURIComponent(jobId)+'/download');
+    if(!response.ok)throw new Error(await readError(response));
+    const blob=await response.blob(),disp=response.headers.get('content-disposition')||'';
+    const match=disp.match(/filename="?([^";]+)"?/i),name=match?match[1]:'PureVideo_output.mp4';
+    const a=document.createElement('a'),u=URL.createObjectURL(blob);a.href=u;a.download=name;
+    document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),60000);
+    setStatus('اكتملت العملية وبدأ تنزيل الملف الناتج.');return;
+   }
+   setStatus(job.stage||'المعالجة جارية...',true);
+  }
+ }catch(e){setStatus('تعذرت متابعة المهمة: '+e.message+' — تحققي من بقاء جلسة Colab مفتوحة.')}
+ finally{button.disabled=false}
 }
-function uploadFile(){const f=$('media').files[0];if(!f){setStatus('اختاري ملفًا أولًا.');return}const d=new FormData();d.append('file',f);sendFile('/api/process/upload',d,$('uploadBtn'),'PureVideo_output.mp4')}
-function processUrl(){const url=$('mediaUrl').value.trim();if(!url){setStatus('الصقي رابطًا أولًا.');return}if(url!==inspectedUrl){setStatus('الرابط تغيّر. افحصيه مرة أخرى لتحديث الجودات.');$('urlBtn').disabled=true;return}const d=new FormData();d.append('url',url);d.append('quality',$('quality').value);sendFile('/api/process/url',d,$('urlBtn'),'PureVideo_output.mp4')}
+async function sendFile(endpoint,form,button){
+ button.disabled=true;setStatus('جارٍ إرسال الملف وبدء المعالجة...',true);
+ try{
+  const r=await fetch(endpoint,{method:'POST',body:form});if(!r.ok)throw new Error(await readError(r));
+  const job=await r.json();if(!job.job_id)throw new Error('لم يتم إنشاء مهمة المعالجة.');
+  await waitForJob(job.job_id,button);
+ }catch(e){setStatus('تعذرت العملية: '+e.message);button.disabled=false}
+}
+function uploadFile(){const f=$('media').files[0];if(!f){setStatus('اختاري ملفًا أولًا.');return}const d=new FormData();d.append('file',f);sendFile('/api/process/upload/start',d,$('uploadBtn'))}
+function processUrl(){const url=$('mediaUrl').value.trim();if(!url){setStatus('الصقي رابطًا أولًا.');return}if(url!==inspectedUrl){setStatus('الرابط تغيّر. افحصيه مرة أخرى لتحديث الجودات.');$('urlBtn').disabled=true;return}const d=new FormData();d.append('url',url);d.append('quality',$('quality').value);sendFile('/api/process/url/start',d,$('urlBtn'))}
 </script></body></html>
