@@ -1,36 +1,36 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="match_parent" android:layout_height="match_parent" android:fillViewport="true">
-<LinearLayout
-    android:layout_width="match_parent" android:layout_height="wrap_content"
-    android:gravity="center" android:orientation="vertical" android:padding="20dp">
-    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-        android:text="PureVideo" android:textSize="26sp" android:textStyle="bold" android:layout_marginBottom="16dp"/>
-    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:text="معالجة محلية دون إنترنت" android:textStyle="bold" android:layout_marginBottom="6dp"/>
-    <Button android:id="@+id/selectFileBtn" android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:text="اختيار فيديو أو صوت من الجهاز"/>
-    <RadioGroup android:id="@+id/outputModeGroup" android:layout_width="match_parent"
-        android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center">
-        <RadioButton android:id="@+id/modeVideo" android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:checked="true" android:text="فيديو MP4"/>
-        <RadioButton android:id="@+id/modeAudio" android:layout_width="wrap_content" android:layout_height="wrap_content"
-            android:text="صوت MP3"/>
-    </RadioGroup>
-    <Button android:id="@+id/startProcessBtn" android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:text="عزل الملف محليًا (دون إنترنت)" android:layout_marginBottom="18dp"/>
-    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:text="تنزيل الرابط ثم عزله على الهاتف" android:textStyle="bold" android:layout_marginBottom="6dp"/>
-    <EditText android:id="@+id/videoUrlInput" android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:hint="الصقي رابط الفيديو" android:inputType="textUri" android:singleLine="true"/>
-    <Button android:id="@+id/inspectUrlBtn" android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:text="فحص الرابط والدقات المتاحة"/>
-    <Spinner android:id="@+id/qualitySpinner" android:layout_width="match_parent" android:layout_height="wrap_content"/>
-    <Button android:id="@+id/processUrlBtn" android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:text="تنزيل بالجودة المختارة ثم العزل محليًا"/>
-    <TextView android:id="@+id/statusText" android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:gravity="center" android:text="جاهز" android:textSize="15sp" android:paddingTop="18dp"/>
-    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:text="الملفات المحلية تعالج دون إنترنت. الروابط تحتاج الإنترنت للتنزيل فقط؛ بعد اكتمال التنزيل يتم عزل الموسيقى على الهاتف دون خادم."
-        android:textSize="12sp" android:paddingTop="14dp"/>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@drawable/pv_background" android:fillViewport="true">
+<LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="20dp">
+<LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:paddingTop="18dp" android:paddingBottom="24dp">
+<ImageView android:layout_width="58dp" android:layout_height="58dp" android:src="@drawable/pv_logo" android:contentDescription="PureVideo"/>
+<LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:layout_marginStart="14dp" android:orientation="vertical">
+<TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="PureVideo" android:textColor="@color/pv_text" android:textSize="27sp" android:textStyle="bold"/>
+<TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="صوت أوضح. تجربة أنقى." android:textColor="@color/pv_muted" android:textSize="13sp"/>
+</LinearLayout>
+<TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="محلي وآمن" android:textColor="@color/pv_accent" android:textSize="11sp" android:background="@drawable/pv_pill" android:padding="9dp"/>
+</LinearLayout>
+<TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="اختاري طريقة المعالجة" android:textColor="@color/pv_text" android:textSize="19sp" android:textStyle="bold" android:layout_marginBottom="12dp"/>
+<LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="18dp" android:background="@drawable/pv_card" android:elevation="3dp">
+<TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="ملف من جهازك" android:textColor="@color/pv_text" android:textSize="16sp" android:textStyle="bold"/>
+<TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="عزل الموسيقى محليًا دون الحاجة إلى الإنترنت." android:textColor="@color/pv_muted" android:textSize="13sp" android:layout_marginTop="4dp" android:layout_marginBottom="12dp"/>
+<Button android:id="@+id/selectFileBtn" android:layout_width="match_parent" android:layout_height="52dp" android:text="اختيار فيديو أو صوت" android:textAllCaps="false" android:textColor="@color/pv_accent" android:background="@drawable/pv_outline_button"/>
+<RadioGroup android:id="@+id/outputModeGroup" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center" android:layout_marginTop="8dp">
+<RadioButton android:id="@+id/modeVideo" android:layout_width="wrap_content" android:layout_height="wrap_content" android:checked="true" android:text="فيديو MP4" android:textColor="@color/pv_text" android:buttonTint="@color/pv_accent"/>
+<RadioButton android:id="@+id/modeAudio" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="20dp" android:text="صوت MP3" android:textColor="@color/pv_text" android:buttonTint="@color/pv_accent"/>
+</RadioGroup>
+<Button android:id="@+id/startProcessBtn" android:layout_width="match_parent" android:layout_height="54dp" android:layout_marginTop="5dp" android:text="ابدئي العزل دون إنترنت" android:textAllCaps="false" android:textColor="#FFFFFF" android:textStyle="bold" android:background="@drawable/pv_button"/>
+</LinearLayout>
+<LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="18dp" android:layout_marginTop="16dp" android:background="@drawable/pv_card" android:elevation="3dp">
+<TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="رابط فيديو" android:textColor="@color/pv_text" android:textSize="16sp" android:textStyle="bold"/>
+<TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="الصقي رابطًا عامًا أو رابطًا يمكنك الوصول إليه." android:textColor="@color/pv_muted" android:textSize="13sp" android:layout_marginTop="4dp" android:layout_marginBottom="11dp"/>
+<EditText android:id="@+id/videoUrlInput" android:layout_width="match_parent" android:layout_height="52dp" android:background="@drawable/pv_input" android:hint="https://..." android:inputType="textUri" android:singleLine="true" android:paddingStart="13dp" android:paddingEnd="13dp" android:textColor="@color/pv_text" android:textColorHint="@color/pv_muted"/>
+<Button android:id="@+id/inspectUrlBtn" android:layout_width="match_parent" android:layout_height="50dp" android:layout_marginTop="10dp" android:text="فحص الرابط والجودات المتاحة" android:textAllCaps="false" android:textColor="@color/pv_accent" android:background="@drawable/pv_outline_button"/>
+<Spinner android:id="@+id/qualitySpinner" android:layout_width="match_parent" android:layout_height="48dp" android:background="@drawable/pv_input" android:paddingStart="8dp" android:paddingEnd="8dp"/>
+<Button android:id="@+id/processUrlBtn" android:layout_width="match_parent" android:layout_height="54dp" android:layout_marginTop="9dp" android:text="تنزيل ثم عزل الموسيقى" android:textAllCaps="false" android:textColor="#FFFFFF" android:textStyle="bold" android:background="@drawable/pv_button"/>
+</LinearLayout>
+<LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="16dp" android:layout_marginTop="16dp" android:background="@drawable/pv_status">
+<TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="حالة العملية" android:textColor="@color/pv_accent" android:textSize="12sp" android:textStyle="bold"/>
+<TextView android:id="@+id/statusText" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="start" android:paddingTop="7dp" android:text="جاهز — اختاري ملفًا أو الصقي رابطًا." android:textColor="@color/pv_text" android:textSize="14sp"/>
+</LinearLayout>
+<TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="15dp" android:layout_marginBottom="18dp" android:gravity="center" android:text="الملفات المحلية تبقى على جهازك. الإنترنت مطلوب لجلب الروابط فقط." android:textColor="@color/pv_muted" android:textSize="12sp"/>
 </LinearLayout></ScrollView>
