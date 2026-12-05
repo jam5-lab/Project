@@ -93,6 +93,37 @@ jobs:
         run: |
           ./gradle-8.7/bin/gradle :app:assembleDebug --no-daemon
 
+      - name: Verify FFmpegKit runtime classes and native payload
+        run: |
+          python3 - <<'PY'
+          import glob
+          import zipfile
+
+          apk = glob.glob("app/build/outputs/apk/debug/*.apk")
+          if not apk:
+              raise SystemExit("APK was not produced")
+          required = (
+              b"com/arthenica/ffmpegkit/FFmpegKitConfig",
+              b"com/arthenica/ffmpegkit/FFmpegKit",
+          )
+          with zipfile.ZipFile(apk[0]) as archive:
+              dex_names = [name for name in archive.namelist()
+                           if name.startswith("classes") and name.endswith(".dex")]
+              dex = b"".join(archive.read(name) for name in dex_names)
+              for item in required:
+                  if item not in dex:
+                      raise SystemExit(
+                          "Missing FFmpegKit runtime class in APK: " +
+                          item.decode("ascii")
+                      )
+              names = archive.namelist()
+              if "lib/arm64-v8a/libsdengine_jni.so" not in names:
+                  raise SystemExit("Missing native Demucs engine")
+              if "assets/htdemucs_6s.safetensors" not in names:
+                  raise SystemExit("Missing bundled Demucs model")
+          print("Verified FFmpegKit classes, Demucs JNI library, and model asset.")
+          PY
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
