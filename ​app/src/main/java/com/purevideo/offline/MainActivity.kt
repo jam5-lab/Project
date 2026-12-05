@@ -8,6 +8,14 @@ import android.os.Bundle
 import android.provider.MediaStore
 import android.util.Log
 import android.widget.Button
+import android.widget.EditText
+import android.widget.Spinner
+import android.widget.ArrayAdapter
+import org.json.JSONObject
+import org.json.JSONArray
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
 import android.widget.RadioGroup
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
@@ -22,6 +30,11 @@ class MainActivity : AppCompatActivity() {
     private var selectedUri: Uri? = null
     private lateinit var statusText: TextView
     private lateinit var startButton: Button
+    private lateinit var serverInput: EditText
+    private lateinit var linkInput: EditText
+    private lateinit var qualitySpinner: Spinner
+    private lateinit var inspectButton: Button
+    private lateinit var linkProcessButton: Button
     private val worker = Executors.newSingleThreadExecutor()
     private val processing = AtomicBoolean(false)
     private var engineReady = false
@@ -46,8 +59,16 @@ class MainActivity : AppCompatActivity() {
         val selectButton = findViewById<Button>(R.id.selectFileBtn)
         startButton = findViewById(R.id.startProcessBtn)
         val modeGroup = findViewById<RadioGroup>(R.id.outputModeGroup)
+        serverInput = findViewById(R.id.serverUrlInput)
+        linkInput = findViewById(R.id.videoUrlInput)
+        qualitySpinner = findViewById(R.id.qualitySpinner)
+        inspectButton = findViewById(R.id.inspectUrlBtn)
+        linkProcessButton = findViewById(R.id.processUrlBtn)
 
         acceptSharedMedia(intent)
+        acceptSharedLink(intent)
+        inspectButton.setOnClickListener { inspectRemoteUrl() }
+        linkProcessButton.setOnClickListener { processRemoteUrl() }
 
         selectButton.setOnClickListener {
             if (!processing.get()) picker.launch(arrayOf("video/*", "audio/*"))
@@ -74,6 +95,151 @@ class MainActivity : AppCompatActivity() {
             // The temporary read grant from the share intent is still usable.
         }
         statusText.text = "تم استلام الملف من التطبيق الآخر. اختاري صيغة الإخراج ثم ابدئي العزل."
+    }
+
+    private fun acceptSharedLink(incoming: Intent?) {
+        if (incoming?.action == Intent.ACTION_SEND && incoming.type == "text/plain") {
+            linkInput.setText(incoming.getStringExtra(Intent.EXTRA_TEXT).orEmpty())
+            statusText.text = "تم استلام الرابط. أدخلي عنوان خادم Colab ثم افحصي الرابط."
+        } else if (incoming?.action == Intent.ACTION_VIEW) {
+            linkInput.setText(incoming.dataString.orEmpty())
+            statusText.text = "تم استلام الرابط. أدخلي عنوان خادم Colab ثم افحصي الرابط."
+        }
+    }
+
+    private fun apiBase(): String = serverInput.text.toString().trim().trimEnd('/')
+
+    private fun inspectRemoteUrl() {
+        val base = apiBase()
+        val video = linkInput.text.toString().trim()
+        if (!base.startsWith("https://") || video.isBlank()) {
+            statusText.text = "أدخلي رابط خادم Colab الذي ينتهي بـ trycloudflare.com ورابط الفيديو."
+            return
+        }
+        if (!processing.compareAndSet(false, true)) return
+        inspectButton.isEnabled = false
+        statusText.text = "جارٍ فحص الرابط والجودات..."
+        worker.execute {
+            try {
+                val json = postFormJson("$base/api/info", mapOf("url" to video))
+                val qualities = json.optJSONArray("qualities") ?: JSONArray()
+                val labels = ArrayList<String>()
+                val values = ArrayList<String>()
+                for (i in 0 until qualities.length()) {
+                    val item = qualities.getJSONObject(i)
+                    labels.add(item.optString("label", "أفضل جودة"))
+                    values.add(item.optString("value", "best"))
+                }
+                if (values.isEmpty()) { labels.add("أفضل جودة متاحة"); values.add("best") }
+                runOnUiThread {
+                    qualitySpinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, labels)
+                    qualitySpinner.tag = values
+                    statusText.text = "تم التعرف على: ${json.optString("title", "الفيديو")} — اختاري الجودة وابدئي."
+                }
+            } catch (error: Exception) {
+                showStatus("تعذر فحص الرابط: ${error.message}")
+            } finally {
+                processing.set(false)
+                runOnUiThread { inspectButton.isEnabled = true }
+            }
+        }
+    }
+
+    private fun processRemoteUrl() {
+        val base = apiBase()
+        val video = linkInput.text.toString().trim()
+        if (!base.startsWith("https://") || video.isBlank()) {
+            statusText.text = "أدخلي رابط خادم Colab ورابط الفيديو أولاً."
+            return
+        }
+        if (!processing.compareAndSet(false, true)) return
+        linkProcessButton.isEnabled = false
+        inspectButton.isEnabled = false
+        startButton.isEnabled = false
+        statusText.text = "جارٍ إرسال الرابط إلى محرك PureVideo..."
+        worker.execute {
+            try {
+                @Suppress("UNCHECKED_CAST")
+                val values = qualitySpinner.tag as? ArrayList<String>
+                val selected = values?.getOrNull(qualitySpinner.selectedItemPosition) ?: "best"
+                val start = postFormJson("$base/api/process/url/start",
+                    mapOf("url" to video, "quality" to selected))
+                val jobId = start.getString("job_id")
+                var ready = false
+                while (!ready) {
+                    Thread.sleep(3000)
+                    val state = getJson("$base/api/jobs/$jobId")
+                    when (state.optString("state")) {
+                        "failed" -> throw IOException(state.optString("error", "فشلت المعالجة"))
+                        "completed" -> ready = true
+                        else -> showStatus(state.optString("stage", "المعالجة جارية..."))
+                    }
+                }
+                showStatus("اكتملت المعالجة السحابية. جارٍ حفظ الملف على الجهاز...")
+                val output = File(cacheDir, "PureVideo_Link.mp4")
+                downloadToFile("$base/api/jobs/$jobId/download", output)
+                val saved = saveToMediaLibrary(output, false)
+                output.delete()
+                finish("اكتملت معالجة الرابط وحُفظ الفيديو في Movies/PureVideo. ${saved}")
+            } catch (error: Exception) {
+                finish("تعذرت معالجة الرابط: ${error.message}")
+            } finally {
+                runOnUiThread {
+                    linkProcessButton.isEnabled = true
+                    inspectButton.isEnabled = true
+                    startButton.isEnabled = true
+                }
+            }
+        }
+    }
+
+    private fun postFormJson(endpoint: String, fields: Map<String, String>): JSONObject {
+        val body = fields.entries.joinToString("&") {
+            URLEncoder.encode(it.key, "UTF-8") + "=" + URLEncoder.encode(it.value, "UTF-8")
+        }.toByteArray(Charsets.UTF_8)
+        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 20000
+            readTimeout = 180000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=UTF-8")
+        }
+        try {
+            connection.outputStream.use { it.write(body) }
+            val stream = if (connection.responseCode in 200..299) connection.inputStream else connection.errorStream
+            val response = stream.bufferedReader().use { it.readText() }
+            if (connection.responseCode !in 200..299) {
+                throw IOException(JSONObject(response).optString("detail", response))
+            }
+            return JSONObject(response)
+        } finally { connection.disconnect() }
+    }
+
+    private fun getJson(endpoint: String): JSONObject {
+        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 20000
+            readTimeout = 30000
+        }
+        try {
+            val stream = if (connection.responseCode in 200..299) connection.inputStream else connection.errorStream
+            val response = stream.bufferedReader().use { it.readText() }
+            if (connection.responseCode !in 200..299) throw IOException(response)
+            return JSONObject(response)
+        } finally { connection.disconnect() }
+    }
+
+    private fun downloadToFile(endpoint: String, destination: File) {
+        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 20000
+            readTimeout = 180000
+        }
+        try {
+            if (connection.responseCode !in 200..299) throw IOException("تعذر تنزيل الملف الناتج")
+            connection.inputStream.use { input ->
+                destination.outputStream().use { output -> input.copyTo(output) }
+            }
+            if (!destination.exists() || destination.length() == 0L) throw IOException("الملف الناتج فارغ")
+        } finally { connection.disconnect() }
     }
 
     private fun processLocally(sourceUri: Uri, audioOnly: Boolean) {
