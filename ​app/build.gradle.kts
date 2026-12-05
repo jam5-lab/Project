@@ -8,6 +8,11 @@ android {
     compileSdk = 35
     ndkVersion = "27.2.12479018"
 
+    buildFeatures {
+        // Generate BuildConfig.VERSION_CODE for the in-app updater.
+        buildConfig = true
+    }
+
     defaultConfig {
         applicationId = "com.purevideo.offline"
         minSdk = 29
