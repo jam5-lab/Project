@@ -92,9 +92,30 @@ jobs:
           wget -q https://services.gradle.org/distributions/gradle-8.7-bin.zip
           unzip -q gradle-8.7-bin.zip
 
-      - name: Build Debug APK
+      - name: Prepare persistent release signing key
+        env:
+          PV_KEYSTORE_BASE64: ${{ secrets.PV_KEYSTORE_BASE64 }}
+          PV_KEYSTORE_PASSWORD: ${{ secrets.PV_KEYSTORE_PASSWORD }}
+          PV_KEY_ALIAS: ${{ secrets.PV_KEY_ALIAS }}
+          PV_KEY_PASSWORD: ${{ secrets.PV_KEY_PASSWORD }}
         run: |
-          ./gradle-8.7/bin/gradle :app:assembleDebug --no-daemon -PVERSION_CODE=$((1000 + GITHUB_RUN_NUMBER))
+          set -euo pipefail
+          test -n "$PV_KEYSTORE_BASE64"
+          test -n "$PV_KEYSTORE_PASSWORD"
+          test -n "$PV_KEY_ALIAS"
+          test -n "$PV_KEY_PASSWORD"
+          KEYSTORE_PATH="$RUNNER_TEMP/purevideo-release.jks"
+          printf '%s' "$PV_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          test -s "$KEYSTORE_PATH"
+          echo "PV_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+          echo "PV_KEYSTORE_PASSWORD=$PV_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+          echo "PV_KEY_ALIAS=$PV_KEY_ALIAS" >> "$GITHUB_ENV"
+          echo "PV_KEY_PASSWORD=$PV_KEY_PASSWORD" >> "$GITHUB_ENV"
+          echo "Persistent signing key prepared."
+
+      - name: Build Signed Release APK
+        run: |
+          ./gradle-8.7/bin/gradle :app:assembleRelease --no-daemon -PVERSION_CODE=$((1000 + GITHUB_RUN_NUMBER))
 
       - name: Verify FFmpegKit runtime classes and native payload
         run: |
@@ -102,7 +123,7 @@ jobs:
           import glob
           import zipfile
 
-          apk = glob.glob("app/build/outputs/apk/debug/*.apk")
+          apk = glob.glob("app/build/outputs/apk/release/*.apk")
           if not apk:
               raise SystemExit("APK was not produced")
           required = (
@@ -131,12 +152,12 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: PureVideo-Offline-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 7
 
       - name: Prepare stable update asset name
-        run: cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/PureVideo.apk
+        run: cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/PureVideo.apk
 
       - name: Publish latest APK for in-app updates
         uses: softprops/action-gh-release@v2
@@ -144,7 +165,7 @@ jobs:
           tag_name: pv-${{ github.run_number }}
           name: PureVideo build ${{ github.run_number }}
           body: "نسخة Android من PureVideo. يمكن للتطبيق التحقق من هذا الإصدار وتنزيله مباشرة."
-          files: app/build/outputs/apk/debug/PureVideo.apk
+          files: app/build/outputs/apk/release/PureVideo.apk
           make_latest: true
           overwrite_files: true
           fail_on_unmatched_files: true
