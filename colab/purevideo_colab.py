@@ -52,17 +52,7 @@ button:disabled{opacity:.5}.note{font-size:12px;color:#9ca5bd;margin-top:16px}
 <section id="url" class="panel">
 <label>الصقي رابط الفيديو</label><input id="mediaUrl" type="url" placeholder="https://...">
 <button id="urlBtn" onclick="processUrl()">تنزيل ومعالجة</button>
-<p class="muted">إذا رفض YouTube التنزيل برسالة "Sign in to confirm you're not a bot"، يلزم استخدام جلسة YouTube مسجّلة الدخول من متصفح، وليس جلسة تطبيق YouTube.</p>
-<details class="muted"><summary style="cursor:pointer;color:#a9b8ff;padding:8px 0">طريقة تجهيز Cookies على Android</summary>
-<ol>
-<li>افتحي متصفحًا يدعم إضافات Chrome مثل Kiwi Browser، ثم ادخلي إلى youtube.com وسجّلي الدخول بنفس حسابك.</li>
-<li>من متجر إضافات Chrome ثبّتي إضافة موثوقة لتصدير Cookies بصيغة Netscape مثل "Get cookies.txt LOCALLY".</li>
-<li>وأنتِ داخل youtube.com، استخدمي الإضافة لتصدير Cookies الخاصة بالموقع إلى ملف cookies.txt.</li>
-<li>ارجعي إلى PureVideo وأرفقي الملف أدناه ثم أعيدي المحاولة.</li>
-</ol>
-<p>ملف Cookies سرّي ويمنح وصولًا إلى جلستك. لا ترسليه لأي شخص ولا ترفعيه إلى GitHub. استخدمي إضافة موثوقة فقط، واحذفي الملف بعد الاستخدام، وسجّلي الخروج من جلسة المتصفح إذا لم تعودي بحاجة إليها. قد يظل YouTube رافضًا لبعض الروابط حتى مع Cookies صالحة.</p>
-</details>
-<label>ملف Cookies بصيغة Netscape (اختياري)</label><input id="cookiesFile" type="file" accept=".txt,text/plain">
+<p class="muted">يمكن معالجة الروابط العامة التي يتيح مصدرها تنزيل الفيديو دون تسجيل دخول أو تجاوز حماية. لا يدعم هذا الإصدار تنزيل فيديوهات YouTube مباشرة؛ استخدمي تبويب «رفع ملف» لمعالجة ملف متاح لديك وتملكين حق استخدامه.</p>
 </section>
 <div id="status">جاهز. اختاري ملفًا أو أدخلي رابطًا.</div>
 <p class="note">تتم المعالجة على جلسة Google Colab؛ قد تتوقف عند انتهاء الجلسة. جودة الفصل تعتمد على التسجيل والنموذج.</p>
@@ -71,11 +61,11 @@ button:disabled{opacity:.5}.note{font-size:12px;color:#9ca5bd;margin-top:16px}
 function tab(id){document.querySelectorAll('.panel').forEach(x=>x.classList.remove('active'));document.getElementById(id).classList.add('active')}
 function status(t){document.getElementById('status').textContent=t}
 async function send(url,body,button){button.disabled=true;status('جارٍ رفع الملف وتجهيز المعالجة...');try{
-const r=await fetch(url,{method:'POST',body});if(!r.ok){let m=await r.text();throw new Error(m)}
+const r=await fetch(url,{method:'POST',body});if(!r.ok){let m;try{const j=await r.json();m=j.detail||JSON.stringify(j)}catch(_){m=await r.text()}throw new Error(m)}
 status('اكتملت المعالجة. جارٍ تنزيل الملف...');const blob=await r.blob();const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=r.headers.get('content-disposition')?.match(/filename="?([^";]+)"?/)?.[1]||'PureVideo_output.mp4';a.click();URL.revokeObjectURL(a.href);status('تم تنزيل الملف الناتج.')}
 catch(e){status('تعذرت العملية: '+e.message)}finally{button.disabled=false}}
 function uploadFile(){const f=document.getElementById('media').files[0];if(!f){status('اختاري ملفًا أولاً');return}const d=new FormData();d.append('file',f);send('/api/process/upload',d,document.getElementById('uploadBtn'))}
-function processUrl(){const u=document.getElementById('mediaUrl').value.trim();if(!u){status('الصقي رابطًا أولاً');return}const d=new FormData();d.append('url',u);const cookies=document.getElementById('cookiesFile').files[0];if(cookies)d.append('cookies',cookies);send('/api/process/url',d,document.getElementById('urlBtn'))}
+function processUrl(){const u=document.getElementById('mediaUrl').value.trim();if(!u){status('الصقي رابطًا أولاً');return}const d=new FormData();d.append('url',u);send('/api/process/url',d,document.getElementById('urlBtn'))}
 </script></body></html>"""
 
 def run(command: list[str], timeout: Optional[int] = None) -> subprocess.CompletedProcess:
@@ -167,34 +157,18 @@ async def process_upload(file: UploadFile = File(...)):
     return response_for(source, name, work)
 
 @app.post("/api/process/url")
-async def process_url(url: str = Form(...), cookies: UploadFile | None = File(None)):
+async def process_url(url: str = Form(...)):
     if not url.startswith(("https://", "http://")):
         raise HTTPException(status_code=400, detail="الرابط غير صالح.")
+    host = (urlsplit(url).hostname or "").lower().rstrip(".")
+    if host == "youtube.com" or host.endswith(".youtube.com") or host == "youtu.be" or host.endswith(".youtu.be"):
+        raise HTTPException(status_code=403, detail="لا يدعم PureVideo تنزيل فيديوهات YouTube مباشرة. لا توجد طريقة تنزيل عامة ومصرّح بها تتيح تحويل فيديوهات الآخرين إلى ملفات. يمكنك رفع ملف متاح لديك وتملكين حق معالجته.")
     work = Path(tempfile.mkdtemp(prefix="purevideo_"))
     template = str(work / "download.%(ext)s")
     try:
         command = ["yt-dlp", "--no-playlist", "--max-filesize", f"{MAX_UPLOAD_MB}M",
                    "--js-runtimes", "deno", "-f", "bv*+ba/b",
                    "--merge-output-format", "mp4", "-o", template]
-        if cookies is not None:
-            cookie_path = work / "youtube_cookies.txt"
-            cookie_size = 0
-            with cookie_path.open("wb") as cookie_out:
-                while chunk := await cookies.read(64 * 1024):
-                    cookie_size += len(chunk)
-                    if cookie_size > 5 * 1024 * 1024:
-                        raise RuntimeError("ملف Cookies أكبر من الحد المسموح (5 MB).")
-                    cookie_out.write(chunk)
-            await cookies.close()
-            if cookie_size == 0:
-                raise RuntimeError("ملف Cookies فارغ.")
-            cookie_text = cookie_path.read_text(encoding="utf-8", errors="ignore")
-            if "youtube.com" not in cookie_text.lower() or not any(
-                line.strip() and not line.lstrip().startswith("#")
-                for line in cookie_text.splitlines()
-            ):
-                raise RuntimeError("ملف Cookies لا يبدو بصيغة Netscape أو لا يحتوي Cookies خاصة بـ YouTube. صدّريه من جلسة youtube.com المسجّلة الدخول.")
-            command.extend(["--cookies", str(cookie_path)])
         command.append(url)
         run(command, timeout=60 * 30)
         candidates = [p for p in work.iterdir() if p.name.startswith("download.")]
