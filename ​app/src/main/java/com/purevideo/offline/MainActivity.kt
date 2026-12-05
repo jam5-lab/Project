@@ -13,6 +13,7 @@ import java.io.File
 import java.io.IOException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : AppCompatActivity() {
 
@@ -20,6 +21,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var statusText: TextView
     private lateinit var startButton: Button
     private val ioExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+    private val processing = AtomicBoolean(false)
 
     private val pickMediaLauncher =
         registerForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
@@ -41,7 +43,9 @@ class MainActivity : AppCompatActivity() {
         val modeGroup = findViewById<RadioGroup>(R.id.outputModeGroup)
 
         selectButton.setOnClickListener {
-            pickMediaLauncher.launch("*/*")
+            if (!processing.get()) {
+                pickMediaLauncher.launch("*/*")
+            }
         }
 
         startButton.setOnClickListener {
@@ -51,90 +55,105 @@ class MainActivity : AppCompatActivity() {
                 return@setOnClickListener
             }
 
-            val isAudioOnly = modeGroup.checkedRadioButtonId == R.id.modeAudio
-            processLocally(uri, isAudioOnly)
+            val audioOnly = modeGroup.checkedRadioButtonId == R.id.modeAudio
+            processLocally(uri, audioOnly)
         }
     }
 
-    private fun processLocally(sourceUri: Uri, isAudioOnly: Boolean) {
+    private fun processLocally(sourceUri: Uri, audioOnly: Boolean) {
+        if (!processing.compareAndSet(false, true)) return
+
         startButton.isEnabled = false
         statusText.text = "جاري تجهيز الملف..."
 
-        ioExecutor.execute {
-            var inputFile: File? = null
+        try {
+            ioExecutor.execute {
+                var inputFile: File? = null
+                var outputFile: File? = null
 
-            try {
-                val preparedInput = copyUriToCache(sourceUri)
-                inputFile = preparedInput
+                try {
+                    inputFile = copyUriToCache(sourceUri)
 
-                val outputBase = getExternalFilesDir(null) ?: filesDir
-                val outputDirectory = File(outputBase, "PureVideo_Outputs")
-                if (!outputDirectory.exists() && !outputDirectory.mkdirs()) {
-                    throw IOException("تعذر إنشاء مجلد الملفات الناتجة")
-                }
+                    val outputRoot = getExternalFilesDir(null) ?: filesDir
+                    val outputDirectory = File(outputRoot, "PureVideo_Outputs")
+                    if (!outputDirectory.exists() && !outputDirectory.mkdirs()) {
+                        throw IOException("تعذر إنشاء مجلد الملفات الناتجة")
+                    }
 
-                val extension = if (isAudioOnly) "mp3" else "mp4"
-                val outputFile = File(
-                    outputDirectory,
-                    "PureVideo_${System.currentTimeMillis()}.$extension"
-                )
+                    val extension = if (audioOnly) "mp3" else "mp4"
+                    outputFile = File(
+                        outputDirectory,
+                        "PureVideo_${System.currentTimeMillis()}.$extension"
+                    )
 
-                val filterGraph =
-                    "pan=mono|c0=0.5*c0+-0.5*c1,highpass=f=120,lowpass=f=3800"
+                    // Use channel-independent filters to avoid stereo-only pan failures
+                    // on mono recordings. This is basic filtering, not AI music separation.
+                    val audioFilter = "highpass=f=120,lowpass=f=3800"
 
-                val command = if (isAudioOnly) {
-                    "-y -i ${quote(preparedInput.absolutePath)} " +
-                        "-af ${quote(filterGraph)} -b:a 192k ${quote(outputFile.absolutePath)}"
-                } else {
-                    "-y -i ${quote(preparedInput.absolutePath)} " +
-                        "-af ${quote(filterGraph)} -c:v copy -c:a aac " +
-                        "-b:a 192k -shortest ${quote(outputFile.absolutePath)}"
-                }
+                    val commonOptions =
+                        "-hide_banner -nostdin -loglevel error -y " +
+                            "-threads 1 -filter_threads 1 -filter_complex_threads 1 "
 
-                runOnUiThread {
-                    statusText.text = "جاري المعالجة أوفلاين داخل الجوال..."
-                }
+                    val command = if (audioOnly) {
+                        commonOptions +
+                            "-i ${quote(inputFile.absolutePath)} " +
+                            "-map 0:a:0 -vn -af ${quote(audioFilter)} " +
+                            "-c:a libmp3lame -b:a 192k " +
+                            "${quote(outputFile.absolutePath)}"
+                    } else {
+                        commonOptions +
+                            "-i ${quote(inputFile.absolutePath)} " +
+                            "-map 0:v:0 -map 0:a:0? " +
+                            "-c:v copy -af ${quote(audioFilter)} " +
+                            "-c:a aac -b:a 192k -movflags +faststart " +
+                            "${quote(outputFile.absolutePath)}"
+                    }
 
-                FFmpegKit.executeAsync(command) { session ->
-                    val succeeded = session.returnCode.isValueSuccess &&
-                        outputFile.exists() && outputFile.length() > 0
+                    showStatus("جاري المعالجة أوفلاين داخل الجوال...")
 
-                    if (!succeeded) {
-                        Log.e(
-                            TAG,
-                            "FFmpeg failed. Return code: ${session.returnCode}; " +
-                                "logs: ${session.allLogsAsString}"
+                    FFmpegKit.executeAsync(command) { session ->
+                        val succeeded = session.returnCode.isValueSuccess &&
+                            outputFile.exists() && outputFile.length() > 0L
+
+                        if (!succeeded) {
+                            saveDiagnostics(
+                                "Return code: ${session.returnCode}\n" +
+                                    session.allLogsAsString
+                            )
+                            Log.e(TAG, "FFmpeg processing failed: ${session.returnCode}")
+                            outputFile.delete()
+                        }
+
+                        inputFile.delete()
+                        finishProcessing(
+                            if (succeeded) {
+                                "انتهت المعالجة. الملف محفوظ في مجلد PureVideo_Outputs داخل ملفات التطبيق."
+                            } else {
+                                "تعذرت معالجة الملف. تحققي من أن الملف يحتوي على مسار صوت أو فيديو مناسب."
+                            }
                         )
                     }
-
-                    preparedInput.delete()
-
-                    runOnUiThread {
-                        startButton.isEnabled = true
-                        statusText.text = if (succeeded) {
-                            "تم العزل وحفظ الملف:\n${outputFile.absolutePath}"
-                        } else {
-                            "تعذرت معالجة الملف. جرّبي ملفاً آخر."
-                        }
-                    }
-                }
-            } catch (exception: Exception) {
-                Log.e(TAG, "Local media processing failed", exception)
-                inputFile?.delete()
-
-                runOnUiThread {
-                    startButton.isEnabled = true
-                    statusText.text = "تعذر تجهيز الملف: ${exception.localizedMessage ?: "خطأ غير معروف"}"
+                } catch (exception: Exception) {
+                    Log.e(TAG, "Media processing setup failed", exception)
+                    inputFile?.delete()
+                    outputFile?.delete()
+                    saveDiagnostics(Log.getStackTraceString(exception))
+                    finishProcessing(
+                        "تعذر تجهيز الملف: ${exception.localizedMessage ?: "خطأ غير معروف"}"
+                    )
                 }
             }
+        } catch (exception: Exception) {
+            Log.e(TAG, "Could not start processing task", exception)
+            finishProcessing("تعذر بدء المعالجة. أغلقي التطبيق وافتحيه مجددًا.")
         }
     }
 
     private fun copyUriToCache(uri: Uri): File {
+        val temporaryFile = File(cacheDir, "purevideo_input_${System.currentTimeMillis()}.bin")
         val inputStream = contentResolver.openInputStream(uri)
             ?: throw IOException("تعذر فتح الملف المحدد")
 
-        val temporaryFile = File(cacheDir, "input_${System.currentTimeMillis()}")
         inputStream.use { input ->
             temporaryFile.outputStream().use { output ->
                 input.copyTo(output)
@@ -143,14 +162,39 @@ class MainActivity : AppCompatActivity() {
 
         if (!temporaryFile.exists() || temporaryFile.length() == 0L) {
             temporaryFile.delete()
-            throw IOException("الملف المحدد فارغ أو تعذر قراءته")
+            throw IOException("الملف فارغ أو تعذرت قراءته")
         }
 
         return temporaryFile
     }
 
-    // Keep file paths and filter arguments grouped for FFmpegKit.
-    private fun quote(value: String): String = "\"$value\""
+    private fun quote(value: String): String =
+        "\"${value.replace("\\", "\\\\").replace("\"", "\\\"")}\""
+
+    private fun showStatus(message: String) {
+        runOnUiThread {
+            if (!isFinishing && !isDestroyed) statusText.text = message
+        }
+    }
+
+    private fun finishProcessing(message: String) {
+        processing.set(false)
+        runOnUiThread {
+            if (!isFinishing && !isDestroyed) {
+                startButton.isEnabled = true
+                statusText.text = message
+            }
+        }
+    }
+
+    private fun saveDiagnostics(details: String) {
+        try {
+            val diagnosticFile = File(filesDir, "latest_processing_error.txt")
+            diagnosticFile.writeText(details.takeLast(MAX_LOG_CHARS))
+        } catch (exception: Exception) {
+            Log.e(TAG, "Could not save diagnostics", exception)
+        }
+    }
 
     override fun onDestroy() {
         ioExecutor.shutdown()
@@ -159,5 +203,6 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val TAG = "PureVideo"
+        private const val MAX_LOG_CHARS = 12000
     }
 }
