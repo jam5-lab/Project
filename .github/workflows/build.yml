@@ -135,13 +135,16 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      - name: Prepare stable update asset name
+        run: cp app/build/outputs/apk/debug/app-debug.apk app/build/outputs/apk/debug/PureVideo.apk
+
       - name: Publish latest APK for in-app updates
         uses: softprops/action-gh-release@v2
         with:
           tag_name: pv-${{ github.run_number }}
           name: PureVideo build ${{ github.run_number }}
           body: "نسخة Android من PureVideo. يمكن للتطبيق التحقق من هذا الإصدار وتنزيله مباشرة."
-          files: app/build/outputs/apk/debug/app-debug.apk
+          files: app/build/outputs/apk/debug/PureVideo.apk
           make_latest: true
           overwrite_files: true
           fail_on_unmatched_files: true
