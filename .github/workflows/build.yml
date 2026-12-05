@@ -1,4 +1,3 @@
-
 name: Build Offline APK
 
 on:
@@ -9,7 +8,6 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -26,56 +24,63 @@ jobs:
           import os
           import shutil
 
-          # Fix hidden Gradle filenames.
           for name in os.listdir("."):
               if name.startswith("\u200b"):
                   new_name = name.replace("\u200b", "")
-                  if name != ".github":
-                      if os.path.exists(new_name):
-                          if os.path.isdir(name) and os.path.isdir(new_name):
-                              continue
-                          raise RuntimeError(f"Conflict: {name!r}")
-                      os.rename(name, new_name)
-                      print(f"Renamed: {name!r} -> {new_name!r}")
+                  if os.path.exists(new_name):
+                      if os.path.isdir(name) and os.path.isdir(new_name):
+                          continue
+                      raise RuntimeError(f"Conflict: {name!r}")
+                  os.rename(name, new_name)
 
-          # Merge the hidden app directory into the normal app directory.
           hidden_app = "\u200bapp"
-
           if os.path.isdir(hidden_app):
               for root, dirs, files in os.walk(hidden_app):
                   relative = os.path.relpath(root, hidden_app)
                   destination = os.path.join("app", relative)
                   os.makedirs(destination, exist_ok=True)
-
                   for filename in files:
                       source = os.path.join(root, filename)
                       target = os.path.join(destination, filename)
-
                       if os.path.exists(target):
-                          raise RuntimeError(
-                              f"File conflict: {source} and {target}"
-                          )
-
+                          raise RuntimeError(f"File conflict: {source} and {target}")
                       shutil.move(source, target)
-
               shutil.rmtree(hidden_app)
 
-          # Verify essential files.
           required = [
               "settings.gradle.kts",
               "build.gradle.kts",
               "gradle.properties",
               "app/build.gradle.kts",
               "app/src/main/AndroidManifest.xml",
-              "app/src/main/java/com/purevideo/offline/MainActivity.kt"
+              "app/src/main/java/com/purevideo/offline/MainActivity.kt",
+              "app/src/main/java/com/purevideo/offline/NativeEngine.kt",
+              "app/src/main/cpp/CMakeLists.txt",
           ]
-
           for path in required:
               if not os.path.isfile(path):
                   raise FileNotFoundError(f"Missing: {path}")
-
-          print("Project structure repaired successfully.")
+          print("Android project structure verified.")
           PY
+
+      - name: Set up Android SDK and NDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install native build tools
+        run: sdkmanager "ndk;27.2.12479018" "cmake;3.22.1"
+
+      - name: Fetch native Demucs engine
+        run: |
+          git clone --depth 1 --recurse-submodules https://github.com/jPaauwe/demucs-android.git app/src/main/cpp/demucs-engine
+          test -f app/src/main/cpp/demucs-engine/third_party/eigen/Eigen/Dense
+
+      - name: Bundle offline Demucs weights
+        run: |
+          mkdir -p app/src/main/assets
+          curl -L --fail --retry 3 \
+            "https://huggingface.co/adefossez/HTDemucs-6s/resolve/3c5ee475be622df764938de97e4281a7b07ffa58/5c90dfd2.safetensors" \
+            -o app/src/main/assets/htdemucs_6s.safetensors
+          echo "d2a1745f0744721f6b8ca5bf469b67c651ea5ed1b52998cab033b2158609d411  app/src/main/assets/htdemucs_6s.safetensors" | sha256sum -c -
 
       - name: Install Gradle
         run: |
@@ -84,9 +89,7 @@ jobs:
 
       - name: Build Debug APK
         run: |
-          ./gradle-8.7/bin/gradle \
-            :app:assembleDebug \
-            --no-daemon
+          ./gradle-8.7/bin/gradle :app:assembleDebug --no-daemon
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
