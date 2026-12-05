@@ -52,7 +52,8 @@ button:disabled{opacity:.5}.note{font-size:12px;color:#9ca5bd;margin-top:16px}
 <section id="url" class="panel">
 <label>الصقي رابط الفيديو</label><input id="mediaUrl" type="url" placeholder="https://...">
 <button id="urlBtn" onclick="processUrl()">تنزيل ومعالجة</button>
-<p class="muted">تعمل الروابط العامة القابلة للتنزيل فقط. لا ندعم تجاوز DRM أو تسجيل الدخول.</p>
+<p class="muted">إذا طلب YouTube تسجيل الدخول، يمكنك إرفاق ملف Cookies بصيغة Netscape صادر من متصفحك. الملف حساس؛ لا تشاركي رابط الخدمة أو ملف Cookies مع أحد. لا نتجاوز DRM أو قيود الوصول.</p>
+<label>ملف Cookies اختياري (لـ YouTube عند طلب التحقق)</label><input id="cookiesFile" type="file" accept=".txt,text/plain">
 </section>
 <div id="status">جاهز. اختاري ملفًا أو أدخلي رابطًا.</div>
 <p class="note">تتم المعالجة على جلسة Google Colab؛ قد تتوقف عند انتهاء الجلسة. جودة الفصل تعتمد على التسجيل والنموذج.</p>
@@ -65,7 +66,7 @@ const r=await fetch(url,{method:'POST',body});if(!r.ok){let m=await r.text();thr
 status('اكتملت المعالجة. جارٍ تنزيل الملف...');const blob=await r.blob();const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=r.headers.get('content-disposition')?.match(/filename="?([^";]+)"?/)?.[1]||'PureVideo_output.mp4';a.click();URL.revokeObjectURL(a.href);status('تم تنزيل الملف الناتج.')}
 catch(e){status('تعذرت العملية: '+e.message)}finally{button.disabled=false}}
 function uploadFile(){const f=document.getElementById('media').files[0];if(!f){status('اختاري ملفًا أولاً');return}const d=new FormData();d.append('file',f);send('/api/process/upload',d,document.getElementById('uploadBtn'))}
-function processUrl(){const u=document.getElementById('mediaUrl').value.trim();if(!u){status('الصقي رابطًا أولاً');return}const d=new FormData();d.append('url',u);send('/api/process/url',d,document.getElementById('urlBtn'))}
+function processUrl(){const u=document.getElementById('mediaUrl').value.trim();if(!u){status('الصقي رابطًا أولاً');return}const d=new FormData();d.append('url',u);const cookies=document.getElementById('cookiesFile').files[0];if(cookies)d.append('cookies',cookies);send('/api/process/url',d,document.getElementById('urlBtn'))}
 </script></body></html>"""
 
 def run(command: list[str], timeout: Optional[int] = None) -> subprocess.CompletedProcess:
@@ -157,15 +158,26 @@ async def process_upload(file: UploadFile = File(...)):
     return response_for(source, name, work)
 
 @app.post("/api/process/url")
-async def process_url(url: str = Form(...)):
+async def process_url(url: str = Form(...), cookies: UploadFile | None = File(None)):
     if not url.startswith(("https://", "http://")):
         raise HTTPException(status_code=400, detail="الرابط غير صالح.")
     work = Path(tempfile.mkdtemp(prefix="purevideo_"))
     template = str(work / "download.%(ext)s")
     try:
-        run(["yt-dlp", "--no-playlist", "--max-filesize", f"{MAX_UPLOAD_MB}M",
-             "-f", "bv*+ba/b", "--merge-output-format", "mp4",
-             "-o", template, url], timeout=60 * 30)
+        command = ["yt-dlp", "--no-playlist", "--max-filesize", f"{MAX_UPLOAD_MB}M",
+                   "--js-runtimes", "deno", "-f", "bv*+ba/b",
+                   "--merge-output-format", "mp4", "-o", template]
+        if cookies is not None:
+            cookie_path = work / "youtube_cookies.txt"
+            with cookie_path.open("wb") as cookie_out:
+                while chunk := await cookies.read(256 * 1024):
+                    cookie_out.write(chunk)
+            await cookies.close()
+            if cookie_path.stat().st_size == 0:
+                raise RuntimeError("ملف Cookies فارغ.")
+            command.extend(["--cookies", str(cookie_path)])
+        command.append(url)
+        run(command, timeout=60 * 30)
         candidates = [p for p in work.iterdir() if p.name.startswith("download.")]
         if not candidates:
             raise RuntimeError("لم يتم العثور على ملف قابل للتنزيل من هذا الرابط.")
