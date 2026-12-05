@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#111827">
+<title>PureVideo | إزالة الموسيقى</title>
+<style>
+:root{color-scheme:dark;--bg:#0b1020;--panel:#141c30;--line:#2b3854;--muted:#9eabc4;--accent:#9b8cff;--accent2:#6de0c0}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at top,#1c2850 0,#0b1020 55%);color:#f7f8fc;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;min-height:100vh;padding:24px}
+main{width:min(100%,680px);margin:4vh auto}.brand{display:flex;align-items:center;gap:12px;margin-bottom:22px}.logo{width:48px;height:48px;border-radius:15px;background:linear-gradient(135deg,#a18cff,#5bd9c0);display:grid;place-items:center;color:#111827;font-size:23px;font-weight:900}.brand h1{margin:0;font-size:25px;letter-spacing:.2px}.brand p{margin:3px 0 0;color:var(--muted);font-size:13px}
+.card{background:rgba(20,28,48,.94);border:1px solid var(--line);border-radius:22px;padding:22px;box-shadow:0 18px 60px #0005}.intro{margin:0 0 18px;color:#cbd4e7;line-height:1.8;font-size:14px}
+.tabs{display:flex;gap:8px;padding:5px;background:#0c1427;border:1px solid var(--line);border-radius:14px;margin:18px 0}.tabs button{flex:1;background:transparent;color:var(--muted);padding:12px;border-radius:10px}.tabs button.active{background:#293456;color:#fff}
+button,.filelabel{border:0;border-radius:12px;padding:13px 16px;background:linear-gradient(120deg,#9c8bff,#6e9cff);color:#101629;font-weight:800;font-size:14px;cursor:pointer}button:disabled{opacity:.5;cursor:not-allowed}
+input,select{width:100%;padding:14px;border-radius:12px;border:1px solid #3a4968;background:#0d1528;color:#fff;font:inherit;margin:8px 0 14px;outline:none}input:focus,select:focus{border-color:var(--accent)}
+label{display:block;font-size:13px;color:#dce3f2;font-weight:650;margin-top:8px}.hint{color:var(--muted);font-size:12px;line-height:1.7;margin:0 0 12px}
+.panel{display:none}.panel.active{display:block}.primary{width:100%;margin-top:6px}.secondary{background:#25314b;color:#e7edfa;width:100%}
+#info{display:none;margin:14px 0;padding:14px;background:#0c1528;border:1px solid var(--line);border-radius:14px}.meta{display:flex;gap:12px;align-items:center}.meta img{width:104px;aspect-ratio:16/9;object-fit:cover;border-radius:9px;background:#202b42}.meta strong{display:block;font-size:14px;line-height:1.5}.meta small{color:var(--muted);display:block;margin-top:5px}
+#status{margin-top:18px;padding:13px 14px;border-radius:12px;background:#0c1528;border:1px solid var(--line);color:#dce5f7;white-space:pre-wrap;line-height:1.7;font-size:13px;min-height:48px}
+.notice{margin-top:16px;padding:12px;border-right:3px solid var(--accent2);background:#101d2a;border-radius:8px;color:#b8c8d9;font-size:12px;line-height:1.8}.footer{text-align:center;color:#7f8ba4;font-size:11px;margin:18px 0}
+.spinner{display:inline-block;width:13px;height:13px;border:2px solid #ffffff55;border-top-color:white;border-radius:50%;animation:spin .8s linear infinite;vertical-align:-2px;margin-left:6px}@keyframes spin{to{transform:rotate(360deg)}}
+@media(max-width:520px){body{padding:14px}.card{padding:17px}.brand h1{font-size:22px}}
+</style></head>
+<body><main>
+<header class="brand"><div class="logo">P</div><div><h1>PureVideo</h1><p>احتفظي بالصوت البشري، وأزيلي الموسيقى قدر الإمكان</p></div></header>
+<section class="card">
+<p class="intro">ارفعي ملفًا من جهازك أو الصقي رابطًا عامًا. سيُجهّز الفيديو، ثم يعالج الصوت ويعيد الملف الناتج للتنزيل.</p>
+<div class="tabs"><button id="tabUpload" class="active" onclick="switchTab('upload')">ملف من الجهاز</button><button id="tabUrl" onclick="switchTab('url')">رابط فيديو</button></div>
+<section id="upload" class="panel active">
+<label for="media">اختاري ملف فيديو أو صوت</label><input id="media" type="file" accept="video/*,audio/*">
+<p class="hint">يُرفع الملف إلى خادم جلسة الاختبار لمعالجته، ولا يُحذف الملف الأصلي من جهازك.</p>
+<button id="uploadBtn" class="primary" onclick="uploadFile()">ابدئي عزل الموسيقى</button>
+</section>
+<section id="url" class="panel">
+<label for="mediaUrl">رابط الفيديو</label><input id="mediaUrl" type="url" inputmode="url" placeholder="الصقي الرابط هنا">
+<button id="inspectBtn" class="secondary" onclick="inspectUrl()">فحص الرابط والجودات</button>
+<div id="info">
+<div class="meta"><img id="thumb" alt=""><div><strong id="videoTitle"></strong><small id="videoMeta"></small></div></div>
+<label for="quality">جودة الفيديو</label><select id="quality"><option value="best">أفضل جودة متاحة</option></select>
+</div>
+<button id="urlBtn" class="primary" onclick="processUrl()" disabled>تنزيل الفيديو وعزل الموسيقى</button>
+<p class="hint">يعمل مع الروابط العامة التي يسمح مصدرها بالوصول والتنزيل. لا يتم تجاوز تسجيل الدخول أو DRM أو قيود الوصول.</p>
+</section>
+<div id="status" role="status" aria-live="polite">جاهز. اختاري ملفًا أو افحصي رابط فيديو.</div>
+<div class="notice">هذه نسخة اختبار عبر الإنترنت. يُرسل الملف إلى خادم المعالجة خلال الجلسة. قد تستغرق الملفات الطويلة وقتًا، وقد تتوقف الجلسة عند إغلاق Colab.</div>
+</section>
+<p class="footer">PureVideo Web Test · فصل الصوت آليًا ليس مثاليًا وقد يؤثر في بعض الأصوات البيئية.</p>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+let inspectedUrl='';
+function setStatus(message,loading=false){$('status').innerHTML=loading?'<span class="spinner"></span>'+escapeHtml(message):escapeHtml(message)}
+function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function switchTab(id){document.querySelectorAll('.panel').forEach(x=>x.classList.remove('active'));$(id).classList.add('active');$('tabUpload').classList.toggle('active',id==='upload');$('tabUrl').classList.toggle('active',id==='url')}
+async function readError(r){try{const j=await r.json();return j.detail||JSON.stringify(j)}catch(_){return await r.text()}}
+async function inspectUrl(){
+ const url=$('mediaUrl').value.trim();if(!url){setStatus('الصقي رابطًا أولًا.');return}
+ const b=$('inspectBtn');b.disabled=true;$('urlBtn').disabled=true;$('info').style.display='none';setStatus('جارٍ فحص الرابط واستخراج الجودات المتاحة...',true);
+ try{const d=new FormData();d.append('url',url);const r=await fetch('/api/info',{method:'POST',body:d});if(!r.ok)throw new Error(await readError(r));const data=await r.json();
+ inspectedUrl=url;$('videoTitle').textContent=data.title||'فيديو';$('videoMeta').textContent=[data.extractor,data.duration?Math.round(data.duration/60)+' دقيقة':null].filter(Boolean).join(' · ');
+ $('thumb').src=data.thumbnail||'';$('thumb').style.display=data.thumbnail?'block':'none';
+ const q=$('quality');q.innerHTML='';(data.qualities||[]).forEach(item=>{const o=document.createElement('option');o.value=item.value;o.textContent=item.label;q.appendChild(o)});if(!q.options.length){const o=document.createElement('option');o.value='best';o.textContent='أفضل جودة متاحة';q.appendChild(o)}
+ $('info').style.display='block';$('urlBtn').disabled=false;setStatus('تم التعرف على الفيديو. اختاري الجودة ثم ابدئي التنزيل والعزل.');
+ }catch(e){setStatus('تعذر فحص الرابط: '+e.message)}finally{b.disabled=false}
+}
+async function sendFile(endpoint,form,button,fallback){
+ button.disabled=true;setStatus('جارٍ إرسال الملف وبدء المعالجة. اتركي الصفحة مفتوحة...',true);
+ try{const r=await fetch(endpoint,{method:'POST',body:form});if(!r.ok)throw new Error(await readError(r));
+ setStatus('اكتملت المعالجة. جارٍ تجهيز الملف الناتج...',true);const blob=await r.blob();const disposition=r.headers.get('content-disposition')||'';const match=disposition.match(/filename="?([^";]+)"?/i);const name=match?match[1]:fallback;
+ const a=document.createElement('a');const objectUrl=URL.createObjectURL(blob);a.href=objectUrl;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(objectUrl),30000);setStatus('اكتملت العملية وبدأ تنزيل الملف الناتج.');
+ }catch(e){setStatus('تعذرت العملية: '+e.message)}finally{button.disabled=false}
+}
+function uploadFile(){const f=$('media').files[0];if(!f){setStatus('اختاري ملفًا أولًا.');return}const d=new FormData();d.append('file',f);sendFile('/api/process/upload',d,$('uploadBtn'),'PureVideo_output.mp4')}
+function processUrl(){const url=$('mediaUrl').value.trim();if(!url){setStatus('الصقي رابطًا أولًا.');return}if(url!==inspectedUrl){setStatus('الرابط تغيّر. افحصيه مرة أخرى لتحديث الجودات.');$('urlBtn').disabled=true;return}const d=new FormData();d.append('url',url);d.append('quality',$('quality').value);sendFile('/api/process/url',d,$('urlBtn'),'PureVideo_output.mp4')}
+</script></body></html>
