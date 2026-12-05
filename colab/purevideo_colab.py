@@ -11,6 +11,7 @@ from typing import Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse
+from starlette.background import BackgroundTask
 from fastapi.middleware.cors import CORSMiddleware
 import uvicorn
 
@@ -121,7 +122,7 @@ def response_for(source: Path, original_name: str, work: Path):
         output,
         media_type="video/mp4" if output.suffix == ".mp4" else "audio/mpeg",
         filename=output.name,
-        background=None,
+        background=BackgroundTask(shutil.rmtree, work, ignore_errors=True),
     )
 
 @app.get("/", response_class=HTMLResponse)
