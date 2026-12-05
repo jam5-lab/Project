@@ -2,7 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 <uses-permission android:name="android.permission.INTERNET"/>
 <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
-<application android:extractNativeLibs="true" android:allowBackup="false" android:label="PureVideo" android:icon="@drawable/pv_logo" android:roundIcon="@drawable/pv_logo" android:supportsRtl="true" android:largeHeap="true" android:theme="@style/Theme.PureVideo">
+<application android:allowBackup="false" android:label="PureVideo" android:icon="@drawable/pv_logo" android:roundIcon="@drawable/pv_logo" android:supportsRtl="true" android:largeHeap="true" android:theme="@style/Theme.PureVideo">
 <activity android:name=".MainActivity" android:exported="true">
 <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>
 <intent-filter><action android:name="android.intent.action.SEND"/><category android:name="android.intent.category.DEFAULT"/><data android:mimeType="video/*"/></intent-filter>
