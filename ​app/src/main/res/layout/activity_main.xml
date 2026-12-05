@@ -24,10 +24,10 @@
     <EditText android:id="@+id/videoUrlInput" android:layout_width="match_parent" android:layout_height="wrap_content"
         android:hint="الصقي رابط الفيديو" android:inputType="textUri" android:singleLine="true"/>
     <Button android:id="@+id/inspectUrlBtn" android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:text="تجهيز الرابط"/>
+        android:text="فحص الرابط والدقات المتاحة"/>
     <Spinner android:id="@+id/qualitySpinner" android:layout_width="match_parent" android:layout_height="wrap_content"/>
     <Button android:id="@+id/processUrlBtn" android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:text="تنزيل ثم عزل الموسيقى محليًا"/>
+        android:text="تنزيل بالجودة المختارة ثم العزل محليًا"/>
     <TextView android:id="@+id/statusText" android:layout_width="match_parent" android:layout_height="wrap_content"
         android:gravity="center" android:text="جاهز" android:textSize="15sp" android:paddingTop="18dp"/>
     <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
