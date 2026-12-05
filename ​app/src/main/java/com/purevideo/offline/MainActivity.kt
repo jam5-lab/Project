@@ -24,6 +24,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var startButton: Button
     private val worker = Executors.newSingleThreadExecutor()
     private val processing = AtomicBoolean(false)
+    private var engineReady = false
 
     private val picker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         selectedUri = uri
@@ -113,6 +114,7 @@ class MainActivity : AppCompatActivity() {
 
                 showStatus("جاري تحميل نموذج Demucs على الجوال...")
                 NativeEngine.loadModel(model.absolutePath)
+                engineReady = true
                 val prepared = File(workDir, "prepared.f32")
                 NativeEngine.prepareInput(raw.absolutePath, 44100, 2, prepared.absolutePath) { fraction, stage ->
                     showStatus("تجهيز الصوت: ${(fraction * 100).toInt()}%")
@@ -230,7 +232,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        NativeEngine.cancel()
+        if (engineReady) NativeEngine.cancel()
         worker.shutdown()
         super.onDestroy()
     }
