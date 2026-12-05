@@ -1,6 +1,7 @@
 package com.purevideo.offline
 
 import android.content.ContentValues
+import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -45,6 +46,8 @@ class MainActivity : AppCompatActivity() {
         startButton = findViewById(R.id.startProcessBtn)
         val modeGroup = findViewById<RadioGroup>(R.id.outputModeGroup)
 
+        acceptSharedMedia(intent)
+
         selectButton.setOnClickListener {
             if (!processing.get()) picker.launch(arrayOf("video/*", "audio/*"))
         }
@@ -56,6 +59,20 @@ class MainActivity : AppCompatActivity() {
             }
             processLocally(uri, modeGroup.checkedRadioButtonId == R.id.modeAudio)
         }
+    }
+
+    private fun acceptSharedMedia(incoming: Intent?) {
+        if (incoming?.action != Intent.ACTION_SEND) return
+        val sharedUri = incoming.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) ?: return
+        selectedUri = sharedUri
+        try {
+            contentResolver.takePersistableUriPermission(
+                sharedUri, Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        } catch (_: Exception) {
+            // The temporary read grant from the share intent is still usable.
+        }
+        statusText.text = "تم استلام الملف من التطبيق الآخر. اختاري صيغة الإخراج ثم ابدئي العزل."
     }
 
     private fun processLocally(sourceUri: Uri, audioOnly: Boolean) {
