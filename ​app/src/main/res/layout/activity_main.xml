@@ -20,19 +20,17 @@
     <Button android:id="@+id/startProcessBtn" android:layout_width="match_parent" android:layout_height="wrap_content"
         android:text="عزل الملف محليًا (دون إنترنت)" android:layout_marginBottom="18dp"/>
     <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:text="تنزيل رابط ثم عزله عبر خادم الاختبار" android:textStyle="bold" android:layout_marginBottom="6dp"/>
-    <EditText android:id="@+id/serverUrlInput" android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:hint="رابط خادم Colab / Cloudflare" android:inputType="textUri" android:singleLine="true"/>
+        android:text="تنزيل الرابط ثم عزله على الهاتف" android:textStyle="bold" android:layout_marginBottom="6dp"/>
     <EditText android:id="@+id/videoUrlInput" android:layout_width="match_parent" android:layout_height="wrap_content"
         android:hint="الصقي رابط الفيديو" android:inputType="textUri" android:singleLine="true"/>
     <Button android:id="@+id/inspectUrlBtn" android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:text="فحص الرابط والجودات"/>
+        android:text="فحص الرابط والجودات على الهاتف"/>
     <Spinner android:id="@+id/qualitySpinner" android:layout_width="match_parent" android:layout_height="wrap_content"/>
     <Button android:id="@+id/processUrlBtn" android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:text="تنزيل الرابط وعزل الموسيقى"/>
+        android:text="تنزيل ثم عزل الموسيقى محليًا"/>
     <TextView android:id="@+id/statusText" android:layout_width="match_parent" android:layout_height="wrap_content"
         android:gravity="center" android:text="جاهز" android:textSize="15sp" android:paddingTop="18dp"/>
     <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:text="ملاحظة: الملفات المحلية تعالج على الجهاز دون إنترنت. معالجة الروابط في نسخة الاختبار تستخدم خادم Colab وتتطلب اتصالًا بالإنترنت وبقاء الجلسة مفتوحة."
+        android:text="الملفات المحلية تعالج دون إنترنت. الروابط تحتاج الإنترنت للتنزيل فقط؛ بعد اكتمال التنزيل يتم عزل الموسيقى على الهاتف دون خادم."
         android:textSize="12sp" android:paddingTop="14dp"/>
 </LinearLayout></ScrollView>
