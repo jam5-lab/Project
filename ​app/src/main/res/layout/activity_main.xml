@@ -24,7 +24,7 @@
     <EditText android:id="@+id/videoUrlInput" android:layout_width="match_parent" android:layout_height="wrap_content"
         android:hint="الصقي رابط الفيديو" android:inputType="textUri" android:singleLine="true"/>
     <Button android:id="@+id/inspectUrlBtn" android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:text="فحص الرابط والجودات على الهاتف"/>
+        android:text="تجهيز الرابط"/>
     <Spinner android:id="@+id/qualitySpinner" android:layout_width="match_parent" android:layout_height="wrap_content"/>
     <Button android:id="@+id/processUrlBtn" android:layout_width="match_parent" android:layout_height="wrap_content"
         android:text="تنزيل ثم عزل الموسيقى محليًا"/>
