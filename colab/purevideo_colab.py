@@ -98,8 +98,8 @@ def quality_options(info: dict) -> list[dict]:
 
 
 def separate_media(source: Path, work: Path) -> Path:
-    # Faster inference profile: disable Demucs shift-averaging and reduce overlap.
-    # CUDA is selected automatically when the Colab runtime has a compatible GPU.
+    # CPU-friendly profile: quantized MDX is smaller and faster than htdemucs.
+    # This trades some separation accuracy for shorter processing time.
     stem_dir = work / "separated"
     probe = subprocess.run(
         [sys.executable, "-c",
@@ -110,7 +110,7 @@ def separate_media(source: Path, work: Path) -> Path:
 
     run([
         sys.executable, "-m", "demucs",
-        "-n", "htdemucs",
+        "-n", "mdx_q",
         "--two-stems=vocals",
         "--device", device,
         "--shifts", "0",
@@ -118,7 +118,7 @@ def separate_media(source: Path, work: Path) -> Path:
         "-o", str(stem_dir), str(source)
     ], timeout=60 * 60)
 
-    vocal = stem_dir / "htdemucs" / source.stem / "vocals.wav"
+    vocal = stem_dir / "mdx_q" / source.stem / "vocals.wav"
     if not vocal.exists() or vocal.stat().st_size == 0:
         raise RuntimeError("لم يُنتج نموذج الفصل مسار الكلام.")
     return vocal
