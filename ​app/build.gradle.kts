@@ -37,8 +37,23 @@ android {
         }
     }
 
+    signingConfigs {
+        create("release") {
+            val keystorePath = System.getenv("PV_KEYSTORE_PATH")
+                ?: throw GradleException("PV_KEYSTORE_PATH is missing")
+            storeFile = file(keystorePath)
+            storePassword = System.getenv("PV_KEYSTORE_PASSWORD")
+                ?: throw GradleException("PV_KEYSTORE_PASSWORD is missing")
+            keyAlias = System.getenv("PV_KEY_ALIAS")
+                ?: throw GradleException("PV_KEY_ALIAS is missing")
+            keyPassword = System.getenv("PV_KEY_PASSWORD")
+                ?: throw GradleException("PV_KEY_PASSWORD is missing")
+        }
+    }
+
     buildTypes {
         release {
+            signingConfig = signingConfigs.getByName("release")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
