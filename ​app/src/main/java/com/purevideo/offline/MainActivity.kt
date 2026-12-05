@@ -18,9 +18,7 @@ import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import com.arthenica.ffmpegkit.FFmpegKit
-import com.yausername.youtubedl_android.YoutubeDL
-import com.yausername.youtubedl_android.YoutubeDLRequest
-import com.yausername.ffmpeg.FFmpeg
+import dev.ffmpegkit_maintained.ytdlp.compat.*
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.Executors
@@ -107,54 +105,27 @@ class MainActivity : AppCompatActivity() {
 
     private fun initializeDownloader() {
         // yt-dlp and its FFmpeg helper run inside this Android process.
-        YoutubeDL.getInstance().init(applicationContext)
-        FFmpeg.getInstance().init(applicationContext)
+        YoutubeDL.init(applicationContext)
     }
 
     private fun inspectRemoteUrl() {
         val video = linkInput.text.toString().trim()
-        if (video.isBlank()) {
-            statusText.text = "الصقي رابط الفيديو أولاً."
+        if (!video.startsWith("https://") && !video.startsWith("http://")) {
+            statusText.text = "أدخلي رابط فيديو صحيحًا يبدأ بـ https:// أو http://"
             return
         }
-        if (!processing.compareAndSet(false, true)) return
-        inspectButton.isEnabled = false
-        statusText.text = "جارٍ فحص الرابط على الهاتف..."
-        worker.execute {
-            try {
-                initializeDownloader()
-                val info = YoutubeDL.getInstance().getInfo(video)
-                val heights = info.formats.orEmpty()
-                    .filter { it.height > 0 && it.vcodec != "none" }
-                    .map { it.height }
-                    .distinct()
-                    .sortedDescending()
-                val options = arrayListOf("best")
-                val labels = arrayListOf("أفضل جودة متاحة")
-                heights.forEach { height ->
-                    options.add(height.toString())
-                    labels.add("${height}p")
-                }
-                runOnUiThread {
-                    qualitySpinner.adapter = ArrayAdapter(
-                        this, android.R.layout.simple_spinner_dropdown_item, labels
-                    )
-                    qualitySpinner.tag = options
-                    statusText.text = "تم التعرف على: ${info.title ?: "الفيديو"} — اختاري الجودة."
-                }
-            } catch (error: Exception) {
-                showStatus("تعذر فحص الرابط: ${error.message}")
-            } finally {
-                processing.set(false)
-                runOnUiThread { inspectButton.isEnabled = true }
-            }
-        }
+        qualitySpinner.adapter = ArrayAdapter(
+            this, android.R.layout.simple_spinner_dropdown_item,
+            listOf("أفضل جودة متاحة مع الصوت")
+        )
+        qualitySpinner.tag = "best"
+        statusText.text = "تم تجهيز الرابط. سيختار yt-dlp أفضل جودة متاحة قابلة للتنزيل."
     }
 
     private fun processRemoteUrl() {
         val video = linkInput.text.toString().trim()
-        if (video.isBlank()) {
-            statusText.text = "الصقي رابط الفيديو أولاً."
+        if (!video.startsWith("https://") && !video.startsWith("http://")) {
+            statusText.text = "أدخلي رابط فيديو صحيحًا أولاً."
             return
         }
         if (!processing.compareAndSet(false, true)) return
@@ -166,29 +137,24 @@ class MainActivity : AppCompatActivity() {
             var downloaded: File? = null
             try {
                 initializeDownloader()
-                @Suppress("UNCHECKED_CAST")
-                val options = qualitySpinner.tag as? ArrayList<String>
-                val selected = options?.getOrNull(qualitySpinner.selectedItemPosition) ?: "best"
                 val downloadDir = File(cacheDir, "purevideo_download").apply {
                     deleteRecursively()
                     mkdirs()
                 }
                 val outputTemplate = File(downloadDir, "source.%(ext)s").absolutePath
                 val request = YoutubeDLRequest(video).apply {
+                    setOutputTemplate(outputTemplate)
                     addOption("--no-playlist")
                     addOption("--no-mtime")
                     addOption("--no-warnings")
-                    addOption("--merge-output-format", "mp4")
-                    addOption("-f", if (selected == "best") {
-                        "bv*+ba/b"
-                    } else {
-                        "bv*[height<=$selected]+ba/b[height<=$selected]"
-                    })
-                    addOption("-o", outputTemplate)
+                    // Select a single combined stream: the bundled downloader does not
+                    // ship a separate FFmpeg binary for merging split video/audio streams.
+                    addOption("-f", "best")
                 }
-                YoutubeDL.getInstance().execute(request, "purevideo-download") { progress, _, line ->
+                val response = YoutubeDL.execute(request) { progress, eta, line ->
                     showStatus("تنزيل الفيديو: ${progress.toInt()}% — ${line.take(100)}")
                 }
+                if (response.exitCode != 0) throw IOException("فشل yt-dlp في تنزيل الرابط")
                 downloaded = downloadDir.listFiles()
                     ?.filter { it.isFile && it.length() > 0L && !it.name.endsWith(".part") }
                     ?.maxByOrNull { it.length() }
@@ -212,7 +178,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun processLocally(sourceUri: Uri?, audioOnly: Boolean, downloadedFile: File? = null) {
+        private fun processLocally(sourceUri: Uri?, audioOnly: Boolean, downloadedFile: File? = null) {
         if (!processing.compareAndSet(false, true)) return
         startButton.isEnabled = false
         statusText.text = "جاري تجهيز محرك العزل المحلي..."
