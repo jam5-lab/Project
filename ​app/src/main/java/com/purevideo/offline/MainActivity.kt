@@ -123,30 +123,17 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 val mixed = File(workDir, if (audioOnly) "PureVideo.mp3" else "PureVideo.mp4")
-                val mixFilter = if (ambience.exists() && ambience.length() > 0L) {
-                    "-filter_complex " + quote(
-                        "[1:a]volume=1.0[v];[2:a]volume=0.12[o];" +
-                            "[v][o]amix=inputs=2:duration=first:dropout_transition=0[a]"
-                    )
+                // Keep input index 0 as the original media, index 1 as vocals,
+                // and index 2 as the low-level residual/ambience stem.
+                val finalInputs = "-i ${quote(input.absolutePath)} " +
+                    "-i ${quote(vocals.absolutePath)} " +
+                    (if (ambience.exists() && ambience.length() > 0L) {
+                        "-i ${quote(ambience.absolutePath)} "
+                    } else "")
+                val finalMap = if (audioOnly) {
+                    "-map [a] -vn -c:a libmp3lame -b:a 192k"
                 } else {
-                    "-filter_complex " + quote("[1:a]anull[a]")
-                }
-
-                val inputs = if (ambience.exists() && ambience.length() > 0L) {
-                    "-i ${quote(vocals.absolutePath)} -i ${quote(ambience.absolutePath)} "
-                } else {
-                    "-i ${quote(vocals.absolutePath)} "
-                }
-                val map = if (audioOnly) "-map [a] -vn -c:a libmp3lame -b:a 192k" else {
                     "-map 0:v:0 -map [a] -c:v copy -c:a aac -b:a 192k -shortest -movflags +faststart"
-                }
-                val sourceForVideo = if (audioOnly) "" else "-i ${quote(input.absolutePath)} "
-                val videoMap = if (audioOnly) "" else "-map 0:v:0 "
-                val finalMap = if (audioOnly) "-map [a] -vn -c:a libmp3lame -b:a 192k" else {
-                    "-map 0:v:0 -map [a] -c:v copy -c:a aac -b:a 192k -shortest -movflags +faststart"
-                }
-                val finalInputs = if (audioOnly) inputs else {
-                    "-i ${quote(input.absolutePath)} " + inputs
                 }
                 val finalFilter = if (ambience.exists() && ambience.length() > 0L) {
                     "[1:a]volume=1.0[v];[2:a]volume=0.12[o];[v][o]amix=inputs=2:duration=first:dropout_transition=0[a]"
