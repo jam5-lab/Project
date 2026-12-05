@@ -3,6 +3,7 @@
     <uses-permission android:name="android.permission.INTERNET" />
 
     <application
+        android:extractNativeLibs="true"
         android:allowBackup="false"
         android:label="PureVideo"
         android:supportsRtl="true"
