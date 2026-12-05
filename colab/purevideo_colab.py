@@ -98,12 +98,26 @@ def quality_options(info: dict) -> list[dict]:
 
 
 def separate_media(source: Path, work: Path) -> Path:
-    # Demucs extracts vocals. It cannot guarantee perfect environmental-sound preservation.
+    # Faster inference profile: disable Demucs shift-averaging and reduce overlap.
+    # CUDA is selected automatically when the Colab runtime has a compatible GPU.
     stem_dir = work / "separated"
+    probe = subprocess.run(
+        [sys.executable, "-c",
+         "import torch; print('cuda' if torch.cuda.is_available() else 'cpu')"],
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True
+    )
+    device = "cuda" if probe.returncode == 0 and probe.stdout.strip() == "cuda" else "cpu"
+
     run([
-        "python", "-m", "demucs", "-n", "htdemucs", "--two-stems=vocals",
+        sys.executable, "-m", "demucs",
+        "-n", "htdemucs",
+        "--two-stems=vocals",
+        "--device", device,
+        "--shifts", "0",
+        "--overlap", "0.1",
         "-o", str(stem_dir), str(source)
     ], timeout=60 * 60)
+
     vocal = stem_dir / "htdemucs" / source.stem / "vocals.wav"
     if not vocal.exists() or vocal.stat().st_size == 0:
         raise RuntimeError("لم يُنتج نموذج الفصل مسار الكلام.")
