@@ -1,14 +1,23 @@
-# PureVideo Colab backend
+# PureVideo Web Test
 
-1. Open `PureVideo_Colab_ngrok.ipynb` in Google Colab.
-2. Run the startup cell and paste your ngrok Authtoken when prompted.
-3. Open the HTTPS URL printed by ngrok.
-4. Upload an audio/video file, or submit a publicly downloadable URL supported by yt-dlp.
+## تشغيل النسخة التجريبية
+1. افتحي ملف PureVideo_Colab_ngrok.ipynb في Google Colab.
+2. شغّلي خلية التشغيل الوحيدة.
+3. افتحي رابط HTTPS الذي يظهر في نهاية الخلية.
+4. اتركي جلسة Colab والخلية تعمل أثناء الاختبار.
 
-## Important source limitations
+## ما الذي تختبره هذه النسخة؟
+- رفع ملفات الفيديو والصوت من الجهاز.
+- فحص رابط فيديو عام عبر yt-dlp.
+- عرض الجودات التي أبلغ المصدر عن توفرها.
+- تنزيل الجودة المختارة ثم تمرير الملف إلى Demucs لاستخراج مسار الكلام.
+- دمج مسار الكلام مع الفيديو وإرجاع ملف MP4، أو إخراج MP3 للصوت فقط.
 
-- YouTube links are intentionally rejected by this version. There is no general, publicly authorized download method that turns other people's YouTube videos into MP4 files for this app. Do not provide YouTube cookies or account credentials.
-- Other URL downloads work only when the source makes the media publicly downloadable and does not require bypassing login, DRM, bot checks, or access restrictions.
-- If a URL is rejected, download/export the media through a method authorized by its owner or source, then upload the resulting file to PureVideo if you have the right to process it.
-
-The Colab runtime must remain active. The URL changes when a new ngrok tunnel is created. Demucs `htdemucs` extracts the vocal stem; separation is imperfect and environmental sounds may be reduced or removed. The video stream is copied without re-encoding when possible; audio is encoded as AAC. Audio-only output is MP3.
+## حدود مهمة
+- هذه نسخة ويب تجريبية؛ الملفات تُرفع إلى جلسة Colab وتُعالج على الخادم. ليست معالجة محلية أو Offline.
+- لا تتجاوز PureVideo تسجيل الدخول أو DRM أو CAPTCHA أو أي قيود وصول. الروابط التي تتطلب حسابًا أو لا يسمح مصدرها بالوصول قد تفشل.
+- تنزيل المحتوى يجب أن يكون بموجب إذن مالكه وحقوق استخدامه وشروط المنصة.
+- yt-dlp يتغير باستمرار؛ قد تتعطل بعض المنصات حتى يتم تحديثه.
+- جلسة Colab وngrok مؤقتتان. الرابط يتغير عند إنشاء نفق جديد، وقد تنتهي الجلسة.
+- جودة الفصل ليست مثالية؛ قد تتأثر بعض الأصوات البيئية. الفيديو يُنسخ دون إعادة ترميز متى أمكن، والصوت يُعاد ترميزه.
+- لا ترفعي ملفات خاصة أو حساسة إلى نسخة الاختبار؛ استخدمي ملفات تملكين حق معالجتها.
