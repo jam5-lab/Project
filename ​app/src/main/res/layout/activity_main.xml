@@ -1,62 +1,38 @@
 <?xml version="1.0" encoding="utf-8"?>
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:gravity="center"
-    android:orientation="vertical"
-    android:padding="24dp">
-
-    <TextView
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:text="PureVideo Offline"
-        android:textSize="24sp"
-        android:textStyle="bold"
-        android:layout_marginBottom="24dp" />
-
-    <Button
-        android:id="@+id/selectFileBtn"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="اختيار فيديو أو صوت"
-        android:layout_marginBottom="16dp" />
-
-    <RadioGroup
-        android:id="@+id/outputModeGroup"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:gravity="center"
-        android:layout_marginBottom="20dp">
-
-        <RadioButton
-            android:id="@+id/modeVideo"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:checked="true"
-            android:text="فيديو (MP4)"
-            android:layout_marginEnd="24dp" />
-
-        <RadioButton
-            android:id="@+id/modeAudio"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="صوت فقط (MP3)" />
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:fillViewport="true">
+<LinearLayout
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:gravity="center" android:orientation="vertical" android:padding="20dp">
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:text="PureVideo" android:textSize="26sp" android:textStyle="bold" android:layout_marginBottom="16dp"/>
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:text="معالجة محلية دون إنترنت" android:textStyle="bold" android:layout_marginBottom="6dp"/>
+    <Button android:id="@+id/selectFileBtn" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:text="اختيار فيديو أو صوت من الجهاز"/>
+    <RadioGroup android:id="@+id/outputModeGroup" android:layout_width="match_parent"
+        android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center">
+        <RadioButton android:id="@+id/modeVideo" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:checked="true" android:text="فيديو MP4"/>
+        <RadioButton android:id="@+id/modeAudio" android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="صوت MP3"/>
     </RadioGroup>
-
-    <Button
-        android:id="@+id/startProcessBtn"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:text="ابدأ العزل أوفلاين"
-        android:layout_marginBottom="20dp" />
-
-    <TextView
-        android:id="@+id/statusText"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:gravity="center"
-        android:text="جاهز بدون إنترنت"
-        android:textSize="15sp" />
-
-</LinearLayout>
+    <Button android:id="@+id/startProcessBtn" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:text="عزل الملف محليًا (دون إنترنت)" android:layout_marginBottom="18dp"/>
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:text="تنزيل رابط ثم عزله عبر خادم الاختبار" android:textStyle="bold" android:layout_marginBottom="6dp"/>
+    <EditText android:id="@+id/serverUrlInput" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:hint="رابط خادم Colab / Cloudflare" android:inputType="textUri" android:singleLine="true"/>
+    <EditText android:id="@+id/videoUrlInput" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:hint="الصقي رابط الفيديو" android:inputType="textUri" android:singleLine="true"/>
+    <Button android:id="@+id/inspectUrlBtn" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:text="فحص الرابط والجودات"/>
+    <Spinner android:id="@+id/qualitySpinner" android:layout_width="match_parent" android:layout_height="wrap_content"/>
+    <Button android:id="@+id/processUrlBtn" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:text="تنزيل الرابط وعزل الموسيقى"/>
+    <TextView android:id="@+id/statusText" android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:gravity="center" android:text="جاهز" android:textSize="15sp" android:paddingTop="18dp"/>
+    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:text="ملاحظة: الملفات المحلية تعالج على الجهاز دون إنترنت. معالجة الروابط في نسخة الاختبار تستخدم خادم Colab وتتطلب اتصالًا بالإنترنت وبقاء الجلسة مفتوحة."
+        android:textSize="12sp" android:paddingTop="14dp"/>
+</LinearLayout></ScrollView>
