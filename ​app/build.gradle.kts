@@ -12,8 +12,8 @@ android {
         applicationId = "com.purevideo.offline"
         minSdk = 29
         targetSdk = 35
-        versionCode = 3
-        versionName = "2.1"
+        versionCode = 4
+        versionName = "2.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
@@ -73,6 +73,9 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("com.google.android.material:material:1.12.0")
     implementation("dev.ffmpegkit-maintained:ffmpeg-kit-full:8.1.9")
+    // yt-dlp runs on-device; downloaded media is passed to the local Demucs engine.
+    implementation("com.github.android-development-tools.youtubedl-android-maintained:library:1.0.9")
+    implementation("com.github.android-development-tools.youtubedl-android-maintained:ffmpeg:1.0.9")
 
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
