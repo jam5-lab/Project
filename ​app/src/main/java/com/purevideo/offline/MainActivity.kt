@@ -64,7 +64,8 @@ class MainActivity : AppCompatActivity() {
             var inputFile: File? = null
 
             try {
-                inputFile = copyUriToCache(sourceUri)
+                val preparedInput = copyUriToCache(sourceUri)
+                inputFile = preparedInput
 
                 val outputBase = getExternalFilesDir(null) ?: filesDir
                 val outputDirectory = File(outputBase, "PureVideo_Outputs")
@@ -82,10 +83,10 @@ class MainActivity : AppCompatActivity() {
                     "pan=mono|c0=0.5*c0+-0.5*c1,highpass=f=120,lowpass=f=3800"
 
                 val command = if (isAudioOnly) {
-                    "-y -i ${quote(inputFile.absolutePath)} " +
+                    "-y -i ${quote(preparedInput.absolutePath)} " +
                         "-af ${quote(filterGraph)} -b:a 192k ${quote(outputFile.absolutePath)}"
                 } else {
-                    "-y -i ${quote(inputFile.absolutePath)} " +
+                    "-y -i ${quote(preparedInput.absolutePath)} " +
                         "-af ${quote(filterGraph)} -c:v copy -c:a aac " +
                         "-b:a 192k -shortest ${quote(outputFile.absolutePath)}"
                 }
@@ -106,7 +107,7 @@ class MainActivity : AppCompatActivity() {
                         )
                     }
 
-                    inputFile.delete()
+                    preparedInput.delete()
 
                     runOnUiThread {
                         startButton.isEnabled = true
@@ -148,7 +149,8 @@ class MainActivity : AppCompatActivity() {
         return temporaryFile
     }
 
-    private fun quote(value: String): String = "\"${value.replace("\"", "\\\\"")}\""
+    // Keep file paths and filter arguments grouped for FFmpegKit.
+    private fun quote(value: String): String = "\"$value\""
 
     override fun onDestroy() {
         ioExecutor.shutdown()
