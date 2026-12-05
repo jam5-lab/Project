@@ -17,10 +17,15 @@ import android.widget.RadioGroup
 import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AlertDialog
+import androidx.core.content.FileProvider
 import com.arthenica.ffmpegkit.FFmpegKit
 import dev.ffmpegkit_maintained.ytdlp.compat.*
 import com.chaquo.python.Python
 import java.io.File
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
 import java.io.IOException
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -33,6 +38,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var qualitySpinner: Spinner
     private lateinit var inspectButton: Button
     private lateinit var linkProcessButton: Button
+    private lateinit var updateButton: Button
+    private val updateChecking = AtomicBoolean(false)
     private val worker = Executors.newSingleThreadExecutor()
     private val processing = AtomicBoolean(false)
     private var engineReady = false
@@ -63,11 +70,14 @@ class MainActivity : AppCompatActivity() {
         qualitySpinner = findViewById(R.id.qualitySpinner)
         inspectButton = findViewById(R.id.inspectUrlBtn)
         linkProcessButton = findViewById(R.id.processUrlBtn)
+        updateButton = findViewById(R.id.checkUpdatesBtn)
 
         acceptSharedMedia(intent)
         acceptSharedLink(intent)
         inspectButton.setOnClickListener { inspectRemoteUrl() }
         linkProcessButton.setOnClickListener { processRemoteUrl() }
+        updateButton.setOnClickListener { checkForUpdates(showUpToDate = true) }
+        checkForUpdates(showUpToDate = false)
 
         selectButton.setOnClickListener {
             if (!processing.get()) picker.launch(arrayOf("video/*", "audio/*"))
@@ -392,6 +402,122 @@ class MainActivity : AppCompatActivity() {
             if (!isFinishing && !isDestroyed) {
                 startButton.isEnabled = true
                 statusText.text = message
+            }
+        }
+    }
+
+
+    /**
+     * Checks the public GitHub Releases feed. APKs are published by the build
+     * workflow, so users do not need to search for workflow artifacts manually.
+     */
+    private fun checkForUpdates(showUpToDate: Boolean) {
+        if (!updateChecking.compareAndSet(false, true)) return
+        updateButton.isEnabled = false
+        if (showUpToDate) statusText.text = "جارٍ التحقق من وجود تحديث..."
+
+        worker.execute {
+            try {
+                val connection = URL(
+                    "https://api.github.com/repos/jam5-lab/Project/releases/latest"
+                ).openConnection() as HttpURLConnection
+                connection.connectTimeout = 15000
+                connection.readTimeout = 20000
+                connection.setRequestProperty("Accept", "application/vnd.github+json")
+                connection.setRequestProperty("User-Agent", "PureVideo-Android")
+                try {
+                    if (connection.responseCode !in 200..299) {
+                        throw IOException("تعذر الوصول إلى خدمة التحديثات")
+                    }
+                    val release = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
+                    val tag = release.optString("tag_name")
+                    val buildNumber = tag.removePrefix("pv-").toIntOrNull()
+                        ?: throw IOException("تعذر قراءة رقم إصدار التحديث")
+                    val latestVersionCode = 1000 + buildNumber
+                    val assets = release.optJSONArray("assets") ?: JSONArray()
+                    var apkUrl: String? = null
+                    for (index in 0 until assets.length()) {
+                        val asset = assets.optJSONObject(index) ?: continue
+                        if (asset.optString("name") == "PureVideo.apk") {
+                            apkUrl = asset.optString("browser_download_url")
+                            break
+                        }
+                    }
+                    if (apkUrl.isNullOrBlank()) throw IOException("ملف التحديث غير متوفر حاليًا")
+
+                    if (latestVersionCode > BuildConfig.VERSION_CODE) {
+                        val downloadUrl = apkUrl
+                        runOnUiThread {
+                            if (!isFinishing && !isDestroyed) {
+                                AlertDialog.Builder(this)
+                                    .setTitle("يتوفر تحديث جديد")
+                                    .setMessage("توجد نسخة أحدث من PureVideo. هل تريدين تنزيلها وتثبيتها الآن؟")
+                                    .setNegativeButton("لاحقًا", null)
+                                    .setPositiveButton("تحديث") { _, _ -> downloadAndInstallUpdate(downloadUrl) }
+                                    .show()
+                            }
+                        }
+                    } else if (showUpToDate) {
+                        showStatus("أنتِ تستخدمين أحدث إصدار من PureVideo.")
+                    }
+                } finally {
+                    connection.disconnect()
+                }
+            } catch (error: Exception) {
+                if (showUpToDate) showStatus("تعذر التحقق من التحديثات: ${error.message ?: "تحققي من اتصال الإنترنت"}")
+            } finally {
+                updateChecking.set(false)
+                runOnUiThread { if (!isFinishing && !isDestroyed) updateButton.isEnabled = true }
+            }
+        }
+    }
+
+    private fun downloadAndInstallUpdate(downloadUrl: String) {
+        updateButton.isEnabled = false
+        showStatus("جارٍ تنزيل تحديث PureVideo...")
+        worker.execute {
+            try {
+                val connection = URL(downloadUrl).openConnection() as HttpURLConnection
+                connection.connectTimeout = 20000
+                connection.readTimeout = 60000
+                connection.setRequestProperty("User-Agent", "PureVideo-Android")
+                val updateDir = File(cacheDir, "updates").apply { mkdirs() }
+                val apkFile = File(updateDir, "PureVideo.apk")
+                try {
+                    if (connection.responseCode !in 200..299) {
+                        throw IOException("فشل تنزيل ملف التحديث")
+                    }
+                    connection.inputStream.use { input ->
+                        FileOutputStream(apkFile).use { output -> input.copyTo(output) }
+                    }
+                } finally {
+                    connection.disconnect()
+                }
+                if (!apkFile.exists() || apkFile.length() < 1_000_000L) {
+                    throw IOException("ملف التحديث غير مكتمل")
+                }
+
+                val apkUri = FileProvider.getUriForFile(
+                    this, "$packageName.fileprovider", apkFile
+                )
+                runOnUiThread {
+                    try {
+                        val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                            setDataAndType(apkUri, "application/vnd.android.package-archive")
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                        startActivity(installIntent)
+                        statusText.text = "تم تنزيل التحديث. أكملي التثبيت من نافذة Android."
+                    } catch (error: Exception) {
+                        statusText.text = "تعذر فتح مثبت Android: ${error.message}"
+                    } finally {
+                        updateButton.isEnabled = true
+                    }
+                }
+            } catch (error: Exception) {
+                showStatus("تعذر تنزيل التحديث: ${error.message ?: "حاولي مرة أخرى"}")
+                runOnUiThread { if (!isFinishing && !isDestroyed) updateButton.isEnabled = true }
             }
         }
     }

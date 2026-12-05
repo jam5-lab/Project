@@ -1,5 +1,8 @@
 name: Build Offline APK
 
+permissions:
+  contents: write
+
 on:
   push:
     branches: [ main ]
@@ -91,7 +94,7 @@ jobs:
 
       - name: Build Debug APK
         run: |
-          ./gradle-8.7/bin/gradle :app:assembleDebug --no-daemon
+          ./gradle-8.7/bin/gradle :app:assembleDebug --no-daemon -PVERSION_CODE=$((1000 + GITHUB_RUN_NUMBER))
 
       - name: Verify FFmpegKit runtime classes and native payload
         run: |
@@ -131,3 +134,14 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 7
+
+      - name: Publish latest APK for in-app updates
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: pv-${{ github.run_number }}
+          name: PureVideo build ${{ github.run_number }}
+          body: "نسخة Android من PureVideo. يمكن للتطبيق التحقق من هذا الإصدار وتنزيله مباشرة."
+          files: app/build/outputs/apk/debug/app-debug.apk
+          make_latest: true
+          overwrite_files: true
+          fail_on_unmatched_files: true

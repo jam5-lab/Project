@@ -12,8 +12,8 @@ android {
         applicationId = "com.purevideo.offline"
         minSdk = 29
         targetSdk = 35
-        versionCode = 4
-        versionName = "2.2"
+        versionCode = (project.findProperty("VERSION_CODE") as String?)?.toInt() ?: 5
+        versionName = "2.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
