@@ -8,6 +8,7 @@ import socket
 import subprocess
 import tempfile
 import threading
+import uuid
 from pathlib import Path
 from typing import Optional
 from urllib.parse import urlsplit
@@ -22,6 +23,9 @@ APP_DIR = Path(__file__).resolve().parent
 WEB_DIR = APP_DIR / "web"
 MAX_UPLOAD_MB = int(os.getenv("PUREVIDEO_MAX_UPLOAD_MB", "1024"))
 app = FastAPI(title="PureVideo Web Test API", version="1.1.0")
+JOBS: dict[str, dict] = {}
+JOBS_LOCK = threading.Lock()
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
@@ -193,8 +197,8 @@ def inspect_url(url: str = Form(...)):
         )
 
 
-@app.post("/api/process/upload")
-async def process_upload(file: UploadFile = File(...)):
+@app.post("/api/process/upload/start")
+async def process_upload_start(file: UploadFile = File(...)):
     name = clean_name(file.filename or "upload.bin")
     work = Path(tempfile.mkdtemp(prefix="purevideo_"))
     source = work / name
@@ -214,46 +218,81 @@ async def process_upload(file: UploadFile = File(...)):
     if size == 0:
         shutil.rmtree(work, ignore_errors=True)
         raise HTTPException(status_code=400, detail="الملف فارغ.")
-    return response_for(source, name, work)
+    return create_job(work, lambda: process_file(source, name, work))
 
 
-@app.post("/api/process/url")
-def process_url(url: str = Form(...), quality: str = Form("best")):
-    safe_url = validate_public_url(url)
+def download_and_process_url(safe_url: str, quality: str, work: Path) -> Path:
     if quality != "best":
         if not quality.isdigit() or not 144 <= int(quality) <= 4320:
-            raise HTTPException(status_code=400, detail="اختيار الجودة غير صالح.")
-        height = int(quality)
-        format_selector = f"bv*[height<={height}]+ba/b[height<={height}]"
+            raise ValueError("اختيار الجودة غير صالح.")
+        format_selector = f"bv*[height<={int(quality)}]+ba/b[height<={int(quality)}]"
     else:
         format_selector = "bv*+ba/b"
-
-    work = Path(tempfile.mkdtemp(prefix="purevideo_"))
     template = str(work / "download.%(ext)s")
-    try:
-        run([
-            "yt-dlp", "--no-playlist", "--max-filesize", f"{MAX_UPLOAD_MB}M",
-            "--js-runtimes", "deno", "-f", format_selector,
-            "--merge-output-format", "mp4", "-o", template, safe_url
-        ], timeout=60 * 30)
-        candidates = [
-            path for path in work.iterdir()
-            if path.is_file() and path.name.startswith("download.")
-            and not path.name.endswith((".part", ".ytdl"))
-        ]
-        if not candidates:
-            raise RuntimeError("لم يتم العثور على ملف فيديو قابل للتنزيل.")
-        source = max(candidates, key=lambda path: path.stat().st_size)
-        return response_for(source, source.name, work)
-    except HTTPException:
-        shutil.rmtree(work, ignore_errors=True)
-        raise
-    except Exception as exc:
-        shutil.rmtree(work, ignore_errors=True)
-        raise HTTPException(
-            status_code=400,
-            detail=("تعذر تنزيل الرابط أو اختيار الجودة. لا يدعم PureVideo تجاوز DRM أو تسجيل الدخول أو قيود الوصول. " + str(exc))[-3500:],
-        )
+    run(["yt-dlp", "--no-playlist", "--max-filesize", f"{MAX_UPLOAD_MB}M",
+         "--js-runtimes", "deno", "-f", format_selector,
+         "--merge-output-format", "mp4", "-o", template, safe_url], timeout=60 * 30)
+    candidates = [p for p in work.iterdir() if p.is_file() and p.name.startswith("download.")
+                  and not p.name.endswith((".part", ".ytdl"))]
+    if not candidates:
+        raise RuntimeError("لم يتم العثور على ملف فيديو قابل للتنزيل.")
+    source = max(candidates, key=lambda p: p.stat().st_size)
+    return process_file(source, source.name, work)
+
+
+@app.post("/api/process/url/start")
+def process_url_start(url: str = Form(...), quality: str = Form("best")):
+    safe_url = validate_public_url(url)
+    if quality != "best" and (not quality.isdigit() or not 144 <= int(quality) <= 4320):
+        raise HTTPException(status_code=400, detail="اختيار الجودة غير صالح.")
+    work = Path(tempfile.mkdtemp(prefix="purevideo_"))
+    return create_job(work, lambda: download_and_process_url(safe_url, quality, work))
+
+
+
+
+def create_job(work: Path, worker):
+    job_id = uuid.uuid4().hex
+    with JOBS_LOCK:
+        JOBS[job_id] = {"state":"queued","stage":"في قائمة الانتظار","error":None,
+                        "output":None,"work":str(work)}
+    def execute():
+        try:
+            with JOBS_LOCK:
+                JOBS[job_id].update(state="running", stage="جارٍ تنزيل الفيديو أو تجهيز الملف")
+            output = worker()
+            with JOBS_LOCK:
+                JOBS[job_id].update(state="completed", stage="اكتملت المعالجة، جارٍ تجهيز التنزيل",
+                                    output=str(output))
+        except Exception as exc:
+            shutil.rmtree(work, ignore_errors=True)
+            with JOBS_LOCK:
+                JOBS[job_id].update(state="failed", stage="تعذرت المعالجة", error=str(exc)[-3500:])
+    threading.Thread(target=execute, daemon=True).start()
+    return {"job_id":job_id,"state":"queued"}
+
+
+@app.get("/api/jobs/{job_id}")
+def job_status(job_id: str):
+    with JOBS_LOCK:
+        job = JOBS.get(job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="مهمة المعالجة غير موجودة أو انتهت الجلسة.")
+        return {k:job[k] for k in ("state","stage","error")}
+
+
+@app.get("/api/jobs/{job_id}/download")
+def job_download(job_id: str):
+    with JOBS_LOCK:
+        job = JOBS.get(job_id)
+        if not job or job["state"] != "completed" or not job["output"]:
+            raise HTTPException(status_code=409, detail="الملف الناتج غير جاهز.")
+        output, work = Path(job["output"]), Path(job["work"])
+    if not output.is_file():
+        raise HTTPException(status_code=404, detail="الملف الناتج غير موجود.")
+    return FileResponse(output, media_type="video/mp4" if output.suffix==".mp4" else "audio/mpeg",
+                        filename=output.name,
+                        background=BackgroundTask(shutil.rmtree, work, ignore_errors=True))
 
 
 def start_server(port: int = 8000):
