@@ -98,8 +98,7 @@ def quality_options(info: dict) -> list[dict]:
 
 
 def separate_media(source: Path, work: Path) -> Path:
-    # CPU-friendly profile: quantized MDX is smaller and faster than htdemucs.
-    # This trades some separation accuracy for shorter processing time.
+    # Accuracy-first profile: retain the original htdemucs model and default inference settings.
     stem_dir = work / "separated"
     probe = subprocess.run(
         [sys.executable, "-c",
@@ -110,19 +109,16 @@ def separate_media(source: Path, work: Path) -> Path:
 
     run([
         sys.executable, "-m", "demucs",
-        "-n", "mdx_q",
+        "-n", "htdemucs",
         "--two-stems=vocals",
         "--device", device,
-        "--shifts", "0",
-        "--overlap", "0.1",
         "-o", str(stem_dir), str(source)
     ], timeout=60 * 60)
 
-    vocal = stem_dir / "mdx_q" / source.stem / "vocals.wav"
+    vocal = stem_dir / "htdemucs" / source.stem / "vocals.wav"
     if not vocal.exists() or vocal.stat().st_size == 0:
         raise RuntimeError("لم يُنتج نموذج الفصل مسار الكلام.")
     return vocal
-
 
 def is_video(path: Path) -> bool:
     result = run([
