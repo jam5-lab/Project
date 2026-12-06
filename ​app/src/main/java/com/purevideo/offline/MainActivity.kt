@@ -535,7 +535,7 @@ class MainActivity : AppCompatActivity() {
                 ) { fraction, stage ->
                     val percent = (fraction * 100).toInt()
                     val message = if (fraction <= 0f) {
-                        "تحليل المقطع الأول: $stage"
+                        "جارٍ تجهيز الصوت للعزل..."
                     } else {
                         "عزل الموسيقى: ${percent}% — $stage"
                     }
