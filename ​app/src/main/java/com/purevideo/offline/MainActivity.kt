@@ -233,14 +233,28 @@ class MainActivity : AppCompatActivity() {
                 // Do not reject a URL based on a possibly incomplete codec-metadata
                 // view from the Python bridge. yt-dlp selects the actual audio stream
                 // during download; if none is available, its download error is shown.
-                val heights = formats.mapNotNull { format ->
-                    val height = format.get("height")?.toString()?.toIntOrNull() ?: 0
-                    val codec = format.get("vcodec")?.toString().orEmpty()
-                    if (codec.isNotBlank() && codec != "none" && height > 0) height else null
+                val formatOptions = formats.mapNotNull { format ->
+                    val formatId = format.get("format_id")?.toString().orEmpty()
+                    val videoCodec = format.get("vcodec")?.toString().orEmpty()
+                    if (formatId.isBlank() || videoCodec.isBlank() ||
+                        videoCodec.equals("none", ignoreCase = true)
+                    ) {
+                        null
+                    } else {
+                        VideoFormatOption(
+                            formatId = formatId,
+                            extension = format.get("ext")?.toString()?.takeIf { it.isNotBlank() } ?: "unknown",
+                            width = format.get("width")?.toString()?.toIntOrNull() ?: 0,
+                            height = format.get("height")?.toString()?.toIntOrNull() ?: 0,
+                            fps = format.get("fps")?.toString()?.toDoubleOrNull() ?: 0.0,
+                            videoCodec = videoCodec,
+                            audioCodec = format.get("acodec")?.toString().orEmpty()
+                        )
+                    }
                 }
-                val qualityOptions = VideoFormatSelector.fromHeights(heights)
-                val selectors = qualityOptions.map { it.selector }
-                val labels = qualityOptions.map { it.label }
+                val availableFormats = VideoFormatSelector.fromFormats(formatOptions)
+                val selectors = availableFormats.map { it.formatId }
+                val labels = availableFormats.map { it.label }
                 val title = info.get("title")?.toString().orEmpty()
                 runOnUiThread {
                     selectedFormatIds = selectors
@@ -249,7 +263,11 @@ class MainActivity : AppCompatActivity() {
                         this, android.R.layout.simple_spinner_dropdown_item, labels
                     )
                     qualitySpinner.setSelection(0)
-                    statusText.text = "تم فحص الفيديو: ${title.ifBlank { "بدون عنوان" }} — ${labels.size} خيار جودة متاح."
+                    statusText.text = if (labels.isEmpty()) {
+                        "لم يعثر الرابط على صيغ فيديو قابلة للتنزيل."
+                    } else {
+                        "تم فحص الفيديو: ${title.ifBlank { "بدون عنوان" }} — ${labels.size} صيغة فيديو متاحة."
+                    }
                 }
             } catch (error: Exception) {
                 showStatus("تعذر فحص الرابط: ${error.message ?: "الرابط غير مدعوم أو يتطلب صلاحية وصول"}")
@@ -272,7 +290,7 @@ class MainActivity : AppCompatActivity() {
         }
         if (!processing.compareAndSet(false, true)) return
 
-        val selectedHeight = selectedFormatIds.getOrNull(qualitySpinner.selectedItemPosition)
+        val selectedFormatId = selectedFormatIds.getOrNull(qualitySpinner.selectedItemPosition)
             ?: selectedFormatIds.first()
         linkProcessButton.isEnabled = false
         inspectButton.isEnabled = false
@@ -289,11 +307,9 @@ class MainActivity : AppCompatActivity() {
                     mkdirs()
                 }
 
-                // Prefer a video-only stream. The progressive fallback may already
-                // contain audio, so inspect its tracks before downloading audio.
-                val heightFilter = if (selectedHeight == "best") "" else "[height<=${selectedHeight}]"
-                val videoSelector =
-                    "bestvideo${heightFilter}[ext=mp4]/bestvideo${heightFilter}/best${heightFilter}"
+                // Download the exact format selected by the user, including its container
+                // and codec. If it has no audio, the audio stream is fetched separately.
+                val videoSelector = selectedFormatId
                 val videoFile = downloadYtDlpTrack(
                     url = video,
                     selector = videoSelector,
@@ -504,23 +520,24 @@ class MainActivity : AppCompatActivity() {
 
                 val stems = File(workDir, "stems").apply { mkdirs() }
                 showStatus("جاري عزل الموسيقى محليًا. قد تستغرق العملية وقتًا...")
-                // The engine uses one memory-heavy Demucs segment at a time.
-                // Give its internal math pool up to four cores: two cores left the
-                // phone underutilized, while an unlimited pool can make the UI less responsive.
-                val computeCores = Runtime.getRuntime().availableProcessors().coerceIn(1, 4)
+                // One segment at a time limits peak memory on mid-range phones.
+                // computeThreads=0 lets the native engine use all available CPU cores.
+                // Vulkan is enabled; the engine automatically falls back to CPU if unsupported.
+                val computeInfo = NativeEngine.computeInfo(gpu = true, computeThreads = 0)
+                showStatus("محرك العزل جاهز: $computeInfo — جارٍ بدء العزل...")
                 NativeEngine.separate(
                     prepared.absolutePath,
                     stems.absolutePath,
                     selected = setOf("vocals", "other"),
                     threads = 1,
-                    computeThreads = computeCores,
+                    computeThreads = 0,
                     gpu = true
                 ) { fraction, stage ->
                     val percent = (fraction * 100).toInt()
                     val message = if (fraction <= 0f) {
-                        "جارٍ تحليل أول مقطع صوتي؛ سيظهر التقدم بعد اكتماله..."
+                        "تحليل المقطع الأول: $stage"
                     } else {
-                        "عزل الموسيقى: ${percent}%"
+                        "عزل الموسيقى: ${percent}% — $stage"
                     }
                     showProgress(message)
                     true
