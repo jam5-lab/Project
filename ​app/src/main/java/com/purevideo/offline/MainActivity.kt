@@ -228,28 +228,24 @@ class MainActivity : AppCompatActivity() {
                 val info = extractor.callAttr("extract_info", video, false)
                 val formats = info.get("formats")?.asList().orEmpty()
 
-                // Most platforms publish video-only and audio-only streams separately.
-                // Build a quality selector that lets yt-dlp download both and merge them
-                // locally with FFmpeg, while retaining a progressive-format fallback.
+                // Reject silent or video-only pages before offering a download.
+                // Some platforms expose video and audio as separate format entries.
+                val hasAudio = formats.any { format ->
+                    val codec = format.get("acodec")?.toString().orEmpty()
+                    codec.isNotBlank() && codec != "none"
+                }
+                if (!hasAudio) {
+                    throw IOException("لم يعثر yt-dlp على مسار صوت قابل للتنزيل لهذا الرابط.")
+                }
+
                 val heights = formats.mapNotNull { format ->
                     val height = format.get("height")?.toJava(Int::class.javaObjectType) ?: 0
-                    val videoCodec = format.get("vcodec")?.toString().orEmpty()
-                    val hasVideo = videoCodec.isNotBlank() && videoCodec != "none"
-                    if (hasVideo && height > 0) height else null
-                }.distinct().sortedDescending()
-
-                val selectors = if (heights.isEmpty()) {
-                    listOf("bestvideo+bestaudio/best")
-                } else {
-                    heights.map { height ->
-                        "bestvideo[height<=${height}]+bestaudio/best[height<=${height}]/best"
-                    }
+                    val codec = format.get("vcodec")?.toString().orEmpty()
+                    if (codec.isNotBlank() && codec != "none" && height > 0) height else null
                 }
-                val labels = if (heights.isEmpty()) {
-                    listOf("أفضل جودة متاحة")
-                } else {
-                    heights.map { "${it}p" }
-                }
+                val qualityOptions = VideoFormatSelector.fromHeights(heights)
+                val selectors = qualityOptions.map { it.selector }
+                val labels = qualityOptions.map { it.label }
                 val title = info.get("title")?.toString().orEmpty()
                 runOnUiThread {
                     selectedFormatIds = selectors
@@ -300,14 +296,22 @@ class MainActivity : AppCompatActivity() {
                     addOption("--no-playlist")
                     addOption("--no-mtime")
                     addOption("--no-warnings")
-                    // Allow separate video/audio streams and merge them on-device.
+                    addOption("--retries", "3")
+                    addOption("--fragment-retries", "3")
+                    addOption("--file-access-retries", "2")
+                    addOption("--socket-timeout", "30")
+                    addOption("--concurrent-fragments", "1")
+                    // Download separate video/audio streams and merge them locally.
                     addOption("-f", chosenFormatId)
                     addOption("--merge-output-format", "mp4")
                 }
                 val response = YoutubeDL.execute(request) { progress, eta, line ->
                     showStatus("تنزيل الفيديو: ${progress.toInt()}% — ${line.take(100)}")
                 }
-                if (response.exitCode != 0) throw IOException("فشل yt-dlp في تنزيل الرابط")
+                if (response.exitCode != 0) {
+                    val details = response.err.orEmpty().takeLast(1200)
+                    throw IOException("فشل yt-dlp في تنزيل الرابط. ${details}")
+                }
                 downloaded = downloadDir.listFiles()
                     ?.filter { it.isFile && it.length() > 0L && !it.name.endsWith(".part") }
                     ?.maxByOrNull { it.length() }
