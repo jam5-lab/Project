@@ -305,11 +305,18 @@ class MainActivity : AppCompatActivity() {
                     addOption("-f", chosenFormatId)
                     addOption("--merge-output-format", "mp4")
                 }
+                val downloadLog = StringBuilder()
                 val response = YoutubeDL.execute(request) { progress, eta, line ->
+                    synchronized(downloadLog) {
+                        downloadLog.append(line).append('\n')
+                        if (downloadLog.length > 6000) {
+                            downloadLog.delete(0, downloadLog.length - 6000)
+                        }
+                    }
                     showStatus("تنزيل الفيديو: ${progress.toInt()}% — ${line.take(100)}")
                 }
                 if (response.exitCode != 0) {
-                    val details = response.err.orEmpty().takeLast(1200)
+                    val details = synchronized(downloadLog) { downloadLog.toString().takeLast(1200) }
                     throw IOException("فشل yt-dlp في تنزيل الرابط. ${details}")
                 }
                 downloaded = downloadDir.listFiles()
