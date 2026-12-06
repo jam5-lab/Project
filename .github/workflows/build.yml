@@ -143,6 +143,29 @@ jobs:
           print("Verified FFmpegKit runtime classes and native Demucs engine; model is excluded from APK.")
           PY
 
+      - name: Enforce V1 V2 and V3 APK signing
+        env:
+          PV_KEYSTORE_PASSWORD: ${{ secrets.PV_KEYSTORE_PASSWORD }}
+          PV_KEY_ALIAS: ${{ secrets.PV_KEY_ALIAS }}
+          PV_KEY_PASSWORD: ${{ secrets.PV_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/release/app-release.apk"
+          SIGNED_APK="$RUNNER_TEMP/PureVideo-signed.apk"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -n "$APKSIGNER"
+          "$APKSIGNER" sign \
+            --ks "$PV_KEYSTORE_PATH" \
+            --ks-pass env:PV_KEYSTORE_PASSWORD \
+            --ks-key-alias "$PV_KEY_ALIAS" \
+            --key-pass env:PV_KEY_PASSWORD \
+            --v1-signing-enabled true \
+            --v2-signing-enabled true \
+            --v3-signing-enabled true \
+            --out "$SIGNED_APK" "$APK"
+          mv "$SIGNED_APK" "$APK"
+          "$APKSIGNER" verify --verbose --print-certs "$APK"
+
       - name: Verify APK integrity and release signature
         run: |
           set -euo pipefail
