@@ -39,6 +39,7 @@ object VideoFormatSelector {
             .sortedWith(
                 compareByDescending<VideoFormatOption> { it.height }
                     .thenByDescending { it.width }
+                    .thenByDescending { it.fps }
                     .thenBy { it.extension }
                     .thenBy { it.formatId }
             )
