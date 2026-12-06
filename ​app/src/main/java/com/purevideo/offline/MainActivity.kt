@@ -299,7 +299,9 @@ class MainActivity : AppCompatActivity() {
                     stems.absolutePath,
                     selected = setOf("vocals", "other"),
                     threads = 1,
-                    computeThreads = 0,
+                    // Limit CPU worker threads on phones so inference does not starve Android's UI.
+                    // This changes scheduling only; model weights and separation quality stay the same.
+                    computeThreads = minOf(2, Runtime.getRuntime().availableProcessors().coerceAtLeast(1)),
                     gpu = true
                 ) { fraction, stage ->
                     showStatus("عزل الموسيقى: ${(fraction * 100).toInt()}%")
