@@ -420,7 +420,9 @@ class MainActivity : AppCompatActivity() {
                 digest.update(buffer, 0, count)
             }
         }
-        return digest.digest().joinToString("") { "%02x".format(it) }
+        return digest.digest().joinToString("") { byte ->
+            "%02x".format(byte.toInt() and 0xff)
+        }
     }
 
     private fun runFfmpeg(command: String) {
