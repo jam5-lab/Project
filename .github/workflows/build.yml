@@ -143,11 +143,49 @@ jobs:
           print("Verified FFmpegKit runtime classes and native Demucs engine; model is excluded from APK.")
           PY
 
+      - name: Verify APK integrity and release signature
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/release/app-release.apk"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -n "$APKSIGNER"
+          "$APKSIGNER" verify --verbose --print-certs "$APK" | tee apk-signature.txt
+          python3 - <<'PY'
+          import hashlib
+          import pathlib
+          import zipfile
+
+          apk = pathlib.Path("app/build/outputs/apk/release/app-release.apk")
+          if not apk.is_file() or apk.stat().st_size < 10_000_000:
+              raise SystemExit("APK missing or unexpectedly small")
+          with zipfile.ZipFile(apk) as archive:
+              bad_entry = archive.testzip()
+              if bad_entry:
+                  raise SystemExit(f"APK CRC failure: {bad_entry}")
+          digest = hashlib.sha256(apk.read_bytes()).hexdigest()
+          pathlib.Path("app/build/outputs/apk/release/PureVideo.apk.sha256").write_text(
+              f"{digest}  PureVideo.apk\\n", encoding="utf-8"
+          )
+          print(f"APK ZIP integrity: OK")
+          print(f"APK size: {apk.stat().st_size} bytes")
+          print(f"APK SHA-256: {digest}")
+          PY
+          grep -E 'Signer #1 certificate SHA-256 digest|Verified using' apk-signature.txt
+          {
+            echo "### APK verification"
+            echo "- APK signature: verified"
+            echo "- ZIP/CRC integrity: verified"
+            echo "- SHA-256: $(sha256sum "$APK" | cut -d' ' -f1)"
+            grep -E 'Signer #1 certificate SHA-256 digest|Verified using' apk-signature.txt
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: PureVideo-Offline-APK
-          path: app/build/outputs/apk/release/app-release.apk
+          path: |
+            app/build/outputs/apk/release/app-release.apk
+            app/build/outputs/apk/release/PureVideo.apk.sha256
           if-no-files-found: error
           retention-days: 7
 
@@ -160,7 +198,9 @@ jobs:
           tag_name: pv-${{ github.run_number }}
           name: PureVideo build ${{ github.run_number }}
           body: "نسخة Android من PureVideo. يمكن للتطبيق التحقق من هذا الإصدار وتنزيله مباشرة."
-          files: app/build/outputs/apk/release/PureVideo.apk
+          files: |
+            app/build/outputs/apk/release/PureVideo.apk
+            app/build/outputs/apk/release/PureVideo.apk.sha256
           make_latest: true
           overwrite_files: true
           fail_on_unmatched_files: true
