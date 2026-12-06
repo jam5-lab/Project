@@ -5,19 +5,33 @@ import org.junit.Test
 
 class VideoFormatSelectorTest {
     @Test
-    fun sortsAndDeduplicatesAvailableHeights() {
-        val options = VideoFormatSelector.fromHeights(listOf(720, 1080, 480, 720, 0, -1))
+    fun keepsAllVideoFormatsIncludingSameResolutionAndDifferentExtensions() {
+        val formats = listOf(
+            VideoFormatOption("137", "mp4", 1920, 1080, 30.0, "avc1.640028", "none"),
+            VideoFormatOption("248", "webm", 1920, 1080, 60.0, "vp9", "none"),
+            VideoFormatOption("22", "mp4", 1280, 720, 30.0, "avc1", "mp4a"),
+            VideoFormatOption("137", "mp4", 1920, 1080, 30.0, "avc1.640028", "none"),
+            VideoFormatOption("audio", "m4a", 0, 0, 0.0, "none", "mp4a")
+        )
 
-        assertEquals(listOf("1080p", "720p", "480p"), options.map { it.label })
-        assertEquals(listOf("1080", "720", "480"), options.map { it.selector })
+        val options = VideoFormatSelector.fromFormats(formats)
+
+        assertEquals(listOf("248", "137", "22"), options.map { it.formatId })
+        assertEquals(
+            listOf(
+                "WEBM · 1920×1080 · 60fps · VP9 · فيديو فقط",
+                "MP4 · 1920×1080 · 30fps · AVC1 · فيديو فقط",
+                "MP4 · 1280×720 · 30fps · AVC1 · صوت مدمج"
+            ),
+            options.map { it.label }
+        )
     }
 
     @Test
-    fun usesBestAvailableFallbackWhenNoHeightIsReported() {
-        val options = VideoFormatSelector.fromHeights(emptyList())
-
-        assertEquals(1, options.size)
-        assertEquals("أفضل جودة متاحة", options.single().label)
-        assertEquals("best", options.single().selector)
+    fun returnsNoVideoChoicesWhenExtractorHasNoVideoStreams() {
+        val options = VideoFormatSelector.fromFormats(
+            listOf(VideoFormatOption("audio", "m4a", 0, 0, 0.0, "none", "mp4a"))
+        )
+        assertEquals(0, options.size)
     }
 }
