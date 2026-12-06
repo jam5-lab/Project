@@ -79,14 +79,6 @@ jobs:
           git clone --depth 1 --recurse-submodules https://github.com/jPaauwe/demucs-android.git app/src/main/cpp/demucs-engine
           test -f app/src/main/cpp/demucs-engine/third_party/eigen/Eigen/Dense
 
-      - name: Bundle offline Demucs weights
-        run: |
-          mkdir -p app/src/main/assets
-          curl -L --fail --retry 3 \
-            "https://huggingface.co/adefossez/HTDemucs-6s/resolve/3c5ee475be622df764938de97e4281a7b07ffa58/5c90dfd2.safetensors" \
-            -o app/src/main/assets/htdemucs_6s.safetensors
-          echo "d2a1745f0744721f6b8ca5bf469b67c651ea5ed1b52998cab033b2158609d411  app/src/main/assets/htdemucs_6s.safetensors" | sha256sum -c -
-
       - name: Install Gradle
         run: |
           wget -q https://services.gradle.org/distributions/gradle-8.7-bin.zip
@@ -117,7 +109,7 @@ jobs:
         run: |
           ./gradle-8.7/bin/gradle :app:assembleRelease --no-daemon -PVERSION_CODE=$((1000 + GITHUB_RUN_NUMBER))
 
-      - name: Verify FFmpegKit runtime classes and native payload
+      - name: Verify FFmpegKit runtime classes and compact APK payload
         run: |
           python3 - <<'PY'
           import glob
@@ -143,9 +135,9 @@ jobs:
               names = archive.namelist()
               if "lib/arm64-v8a/libsdengine_jni.so" not in names:
                   raise SystemExit("Missing native Demucs engine")
-              if "assets/htdemucs_6s.safetensors" not in names:
-                  raise SystemExit("Missing bundled Demucs model")
-          print("Verified FFmpegKit runtime classes, Demucs JNI library, and model asset.")
+              if "assets/htdemucs_6s.safetensors" in names:
+                  raise SystemExit("Demucs model must stay in persistent app storage, not inside the APK")
+          print("Verified FFmpegKit runtime classes and native Demucs engine; model is excluded from APK.")
           PY
 
       - name: Upload APK
