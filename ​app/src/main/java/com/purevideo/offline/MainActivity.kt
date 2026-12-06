@@ -269,14 +269,9 @@ class MainActivity : AppCompatActivity() {
                 }
                 if (input.length() == 0L) throw IOException("الملف فارغ أو غير قابل للقراءة")
 
-                val model = File(filesDir, MODEL_FILE)
-                if (!model.exists() || model.length() < MIN_MODEL_BYTES) {
-                    showStatus("جاري تجهيز نموذج العزل المضمّن...")
-                    assets.open(MODEL_FILE).use { source ->
-                        model.outputStream().use { target -> source.copyTo(target) }
-                    }
-                }
-                if (model.length() < MIN_MODEL_BYTES) throw IOException("ملف نموذج العزل غير مكتمل")
+                // Keep the large AI model in persistent app storage, outside the APK.
+                // It is downloaded and checksum-verified once; app updates preserve it.
+                val model = ensureModelAvailable()
 
                 val raw = File(workDir, "decoded.f32")
                 runFfmpeg(
@@ -352,6 +347,80 @@ class MainActivity : AppCompatActivity() {
                 downloadedFile?.parentFile?.deleteRecursively()
             }
         }
+    }
+
+    /**
+     * Returns the persistent on-device model. A valid existing copy is reused
+     * across app updates and works offline. First-time setup downloads the
+     * pinned public model and verifies its SHA-256 before making it available.
+     */
+    private fun ensureModelAvailable(): File {
+        val model = File(filesDir, MODEL_FILE)
+        if (model.exists() && model.length() >= MIN_MODEL_BYTES &&
+            sha256(model) == MODEL_SHA256
+        ) {
+            return model
+        }
+
+        showStatus("نموذج العزل غير موجود. جارٍ تنزيله مرة واحدة لإعداده للاستخدام دون إنترنت...")
+        val temporary = File(filesDir, "$MODEL_FILE.download")
+        temporary.delete()
+
+        val connection = (URL(MODEL_DOWNLOAD_URL).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 30000
+            readTimeout = 180000
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", "PureVideo-Android")
+        }
+
+        try {
+            if (connection.responseCode !in 200..299) {
+                throw IOException("تعذر تنزيل نموذج العزل. تحققي من اتصال الإنترنت ثم حاولي مجددًا.")
+            }
+            connection.inputStream.use { input ->
+                temporary.outputStream().buffered().use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        output.write(buffer, 0, count)
+                    }
+                }
+            }
+
+            if (!temporary.exists() || temporary.length() < MIN_MODEL_BYTES) {
+                throw IOException("تنزيل نموذج العزل غير مكتمل. أعيدي المحاولة مع اتصال إنترنت مستقر.")
+            }
+            if (sha256(temporary) != MODEL_SHA256) {
+                throw IOException("فشل التحقق من سلامة نموذج العزل. حُذفت النسخة غير السليمة.")
+            }
+
+            if (model.exists() && !model.delete()) {
+                throw IOException("تعذر استبدال ملف نموذج العزل القديم.")
+            }
+            if (!temporary.renameTo(model)) {
+                throw IOException("تعذر حفظ نموذج العزل في مساحة التطبيق.")
+            }
+            return model
+        } catch (error: Exception) {
+            temporary.delete()
+            throw error
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun sha256(file: File): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+        file.inputStream().buffered().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
     }
 
     private fun runFfmpeg(command: String) {
@@ -534,5 +603,7 @@ class MainActivity : AppCompatActivity() {
         private const val TAG = "PureVideo"
         private const val MODEL_FILE = "htdemucs_6s.safetensors"
         private const val MIN_MODEL_BYTES = 50_000_000L
+        private const val MODEL_SHA256 = "d2a1745f0744721f6b8ca5bf469b67c651ea5ed1b52998cab033b2158609d411"
+        private const val MODEL_DOWNLOAD_URL = "https://huggingface.co/adefossez/HTDemucs-6s/resolve/3c5ee475be622df764938de97e4281a7b07ffa58/5c90dfd2.safetensors"
     }
 }
