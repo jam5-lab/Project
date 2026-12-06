@@ -239,7 +239,7 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 val heights = formats.mapNotNull { format ->
-                    val height = format.get("height")?.toJava(Int::class.javaObjectType) ?: 0
+                    val height = format.get("height")?.toString()?.toIntOrNull() ?: 0
                     val codec = format.get("vcodec")?.toString().orEmpty()
                     if (codec.isNotBlank() && codec != "none" && height > 0) height else null
                 }
