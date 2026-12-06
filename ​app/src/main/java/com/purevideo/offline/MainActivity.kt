@@ -770,52 +770,19 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun downloadAndInstallUpdate(downloadUrl: String) {
-        updateButton.isEnabled = false
-        showStatus("جارٍ تنزيل تحديث PureVideo...")
-        worker.execute {
-            try {
-                val connection = URL(downloadUrl).openConnection() as HttpURLConnection
-                connection.connectTimeout = 20000
-                connection.readTimeout = 60000
-                connection.setRequestProperty("User-Agent", "PureVideo-Android")
-                val updateDir = File(cacheDir, "updates").apply { mkdirs() }
-                val apkFile = File(updateDir, "PureVideo.apk")
-                try {
-                    if (connection.responseCode !in 200..299) {
-                        throw IOException("فشل تنزيل ملف التحديث")
-                    }
-                    connection.inputStream.use { input ->
-                        FileOutputStream(apkFile).use { output -> input.copyTo(output) }
-                    }
-                } finally {
-                    connection.disconnect()
-                }
-                if (!apkFile.exists() || apkFile.length() < 1_000_000L) {
-                    throw IOException("ملف التحديث غير مكتمل")
-                }
-
-                val apkUri = FileProvider.getUriForFile(
-                    this, "$packageName.fileprovider", apkFile
-                )
-                runOnUiThread {
-                    try {
-                        val installIntent = Intent(Intent.ACTION_VIEW).apply {
-                            setDataAndType(apkUri, "application/vnd.android.package-archive")
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                        startActivity(installIntent)
-                        statusText.text = "تم تنزيل التحديث. أكملي التثبيت من نافذة Android."
-                    } catch (error: Exception) {
-                        statusText.text = "تعذر فتح مثبت Android: ${error.message}"
-                    } finally {
-                        updateButton.isEnabled = true
-                    }
-                }
-            } catch (error: Exception) {
-                showStatus("تعذر تنزيل التحديث: ${error.message ?: "حاولي مرة أخرى"}")
-                runOnUiThread { if (!isFinishing && !isDestroyed) updateButton.isEnabled = true }
+        statusText.text = "بدأ تنزيل التحديث. يمكنك متابعة النسبة من إشعار PureVideo حتى عند الخروج من التطبيق."
+        val serviceIntent = Intent(this, UpdateDownloadService::class.java).apply {
+            action = UpdateDownloadService.ACTION_START
+            putExtra(UpdateDownloadService.EXTRA_URL, downloadUrl)
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                startForegroundService(serviceIntent)
+            } else {
+                startService(serviceIntent)
             }
+        } catch (error: Exception) {
+            statusText.text = "تعذر بدء تنزيل التحديث: ${error.message ?: "حاولي مرة أخرى"}"
         }
     }
 
