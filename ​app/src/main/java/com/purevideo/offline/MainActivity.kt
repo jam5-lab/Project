@@ -232,7 +232,7 @@ class MainActivity : AppCompatActivity() {
                 // Some platforms expose video and audio as separate format entries.
                 val hasAudio = formats.any { format ->
                     val codec = format.get("acodec")?.toString().orEmpty()
-                    codec.isNotBlank() && codec != "none"
+                    codec.isNotBlank() && codec.lowercase() !in setOf("none", "null")
                 }
                 if (!hasAudio) {
                     throw IOException("لم يعثر yt-dlp على مسار صوت قابل للتنزيل لهذا الرابط.")
