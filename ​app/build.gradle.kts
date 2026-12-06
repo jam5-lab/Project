@@ -48,6 +48,10 @@ android {
                 ?: throw GradleException("PV_KEY_ALIAS is missing")
             keyPassword = System.getenv("PV_KEY_PASSWORD")
                 ?: throw GradleException("PV_KEY_PASSWORD is missing")
+            // Enable all APK signature schemes for broad Android installer compatibility.
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
         }
     }
 
