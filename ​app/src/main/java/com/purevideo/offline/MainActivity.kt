@@ -504,20 +504,16 @@ class MainActivity : AppCompatActivity() {
 
                 val stems = File(workDir, "stems").apply { mkdirs() }
                 showStatus("جاري عزل الموسيقى محليًا. قد تستغرق العملية وقتًا...")
-                // Keep one Demucs segment in memory to protect RAM on mid-range phones.
-                // Let the native engine distribute its math across all available CPU cores.
-                // Vulkan is enabled; the engine self-tests it and automatically falls back to CPU.
-                val computeThreads = 0
-                val computeInfo = NativeEngine.computeInfo(gpu = true, computeThreads = computeThreads)
-                Log.i(TAG, "Demucs compute backend: $computeInfo")
-                showStatus("تسريع العزل: $computeInfo")
-
+                // The engine uses one memory-heavy Demucs segment at a time.
+                // Give its internal math pool up to four cores: two cores left the
+                // phone underutilized, while an unlimited pool can make the UI less responsive.
+                val computeCores = Runtime.getRuntime().availableProcessors().coerceIn(1, 4)
                 NativeEngine.separate(
                     prepared.absolutePath,
                     stems.absolutePath,
                     selected = setOf("vocals", "other"),
                     threads = 1,
-                    computeThreads = computeThreads,
+                    computeThreads = computeCores,
                     gpu = true
                 ) { fraction, stage ->
                     val percent = (fraction * 100).toInt()
