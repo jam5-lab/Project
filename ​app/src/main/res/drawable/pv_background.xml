@@ -1,4 +1,69 @@
 <?xml version="1.0" encoding="utf-8"?>
-<shape xmlns:android="http://schemas.android.com/apk/res/android">
-    <gradient android:angle="270" android:startColor="#100B24" android:centerColor="#17133A" android:endColor="#0D1830"/>
-</shape>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Deep midnight base inspired by the PureVideo neon logo. -->
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:type="linear"
+                android:angle="315"
+                android:startColor="#030817"
+                android:centerColor="#07132D"
+                android:endColor="#100824"
+                android:centerX="0.5" />
+        </shape>
+    </item>
+
+    <!-- Soft violet glow in the upper-left corner. -->
+    <item
+        android:width="390dp"
+        android:height="390dp"
+        android:gravity="top|left">
+        <shape android:shape="oval">
+            <gradient
+                android:type="radial"
+                android:gradientRadius="300dp"
+                android:centerColor="#773F16C8"
+                android:endColor="#003F16C8" />
+        </shape>
+    </item>
+
+    <!-- Cyan-blue glow in the upper-right corner. -->
+    <item
+        android:width="420dp"
+        android:height="420dp"
+        android:gravity="top|right">
+        <shape android:shape="oval">
+            <gradient
+                android:type="radial"
+                android:gradientRadius="310dp"
+                android:centerColor="#55309CFF"
+                android:endColor="#00309CFF" />
+        </shape>
+    </item>
+
+    <!-- Purple and blue light near the lower edge, kept subtle behind content. -->
+    <item
+        android:width="440dp"
+        android:height="260dp"
+        android:gravity="bottom|left">
+        <shape android:shape="oval">
+            <gradient
+                android:type="radial"
+                android:gradientRadius="300dp"
+                android:centerColor="#553E18C9"
+                android:endColor="#003E18C9" />
+        </shape>
+    </item>
+    <item
+        android:width="430dp"
+        android:height="250dp"
+        android:gravity="bottom|right">
+        <shape android:shape="oval">
+            <gradient
+                android:type="radial"
+                android:gradientRadius="300dp"
+                android:centerColor="#4430B8FF"
+                android:endColor="#0030B8FF" />
+        </shape>
+    </item>
+</layer-list>
