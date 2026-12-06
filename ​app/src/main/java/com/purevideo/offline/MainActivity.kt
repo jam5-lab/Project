@@ -188,9 +188,7 @@ class MainActivity : AppCompatActivity() {
             .setTitle("إعدادات PureVideo")
             .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
                 prefs.edit().putBoolean(keys[which], isChecked).apply()
-                if (which == 1 && !processing.get()) {
-                    window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-                }
+                if (which == 1) setProcessingScreenState(processing.get())
             }
             .setPositiveButton("تم", null)
             .setNeutralButton("معلومات التطبيق") { _, _ -> showAppInformation() }
