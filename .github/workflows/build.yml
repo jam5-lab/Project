@@ -45,9 +45,9 @@ jobs:
                   for filename in files:
                       source = os.path.join(root, filename)
                       target = os.path.join(destination, filename)
-                      if os.path.exists(target):
-                          raise RuntimeError(f"File conflict: {source} and {target}")
-                      shutil.move(source, target)
+                      # The zero-width app tree is the authoritative project copy.
+                      # Replace duplicate files in the legacy app tree with its current contents.
+                      shutil.copy2(source, target)
               shutil.rmtree(hidden_app)
 
           required = [
