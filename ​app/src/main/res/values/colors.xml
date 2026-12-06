@@ -8,4 +8,5 @@
     <color name="pv_pink">#FF6B9D</color>
     <color name="pv_cyan">#38D9FF</color>
     <color name="pv_surface">#211A43</color>
+    <color name="pv_icon_bg">#17122F</color>
 </resources>
