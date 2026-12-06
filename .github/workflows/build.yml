@@ -84,9 +84,6 @@ jobs:
           wget -q https://services.gradle.org/distributions/gradle-8.7-bin.zip
           unzip -q gradle-8.7-bin.zip
 
-      - name: Run video format selector unit tests
-        run: ./gradle-8.7/bin/gradle :app:testDebugUnitTest --no-daemon
-
       - name: Prepare persistent release signing key
         env:
           PV_KEYSTORE_BASE64: ${{ secrets.PV_KEYSTORE_BASE64 }}
@@ -107,6 +104,9 @@ jobs:
           echo "PV_KEY_ALIAS=$PV_KEY_ALIAS" >> "$GITHUB_ENV"
           echo "PV_KEY_PASSWORD=$PV_KEY_PASSWORD" >> "$GITHUB_ENV"
           echo "Persistent signing key prepared."
+
+      - name: Run video format selector unit tests
+        run: ./gradle-8.7/bin/gradle :app:testDebugUnitTest --no-daemon
 
       - name: Build Signed Release APK
         run: |
