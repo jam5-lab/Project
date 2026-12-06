@@ -1,6 +1,8 @@
 package com.purevideo.offline
 
 import android.content.ContentValues
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -269,66 +271,186 @@ class MainActivity : AppCompatActivity() {
             return
         }
         if (!processing.compareAndSet(false, true)) return
-        val chosenFormatId = selectedFormatIds.getOrNull(qualitySpinner.selectedItemPosition)
+
+        val selectedHeight = selectedFormatIds.getOrNull(qualitySpinner.selectedItemPosition)
             ?: selectedFormatIds.first()
         linkProcessButton.isEnabled = false
         inspectButton.isEnabled = false
         startButton.isEnabled = false
         statusText.text = "جارٍ تنزيل الفيديو بالجودة المختارة إلى الهاتف..."
+
         worker.execute {
-            var downloaded: File? = null
+            var handedOffToLocalProcessing = false
+            var downloadDir: File? = null
             try {
                 initializeDownloader()
-                val downloadDir = File(cacheDir, "purevideo_download").apply {
+                downloadDir = File(cacheDir, "purevideo_download").apply {
                     deleteRecursively()
                     mkdirs()
                 }
-                val outputTemplate = File(downloadDir, "source.%(ext)s").absolutePath
-                val request = YoutubeDLRequest(video).apply {
-                    setOutputTemplate(outputTemplate)
-                    addOption("--no-playlist")
-                    addOption("--no-mtime")
-                    addOption("--no-warnings")
-                    addOption("--retries", "3")
-                    addOption("--fragment-retries", "3")
-                    addOption("--file-access-retries", "2")
-                    addOption("--socket-timeout", "30")
-                    addOption("--concurrent-fragments", "1")
-                    // Download separate video/audio streams and merge them locally.
-                    addOption("-f", chosenFormatId)
-                    addOption("--merge-output-format", "mp4")
-                }
-                val downloadLog = StringBuilder()
-                val response = YoutubeDL.execute(request) { progress, eta, line ->
-                    synchronized(downloadLog) {
-                        downloadLog.append(line).append('\n')
-                        if (downloadLog.length > 6000) {
-                            downloadLog.delete(0, downloadLog.length - 6000)
-                        }
+
+                // Prefer a video-only stream. The progressive fallback may already
+                // contain audio, so inspect its tracks before downloading audio.
+                val heightFilter = if (selectedHeight == "best") "" else "[height<=${selectedHeight}]"
+                val videoSelector =
+                    "bestvideo${heightFilter}[ext=mp4]/bestvideo${heightFilter}/best${heightFilter}"
+                val videoFile = downloadYtDlpTrack(
+                    url = video,
+                    selector = videoSelector,
+                    directory = downloadDir,
+                    outputPrefix = "video",
+                    progressLabel = "تنزيل الفيديو"
+                )
+
+                val readyFile = if (hasMediaTrack(videoFile, "audio/")) {
+                    showStatus("الفيديو يحتوي على الصوت بالفعل. جارٍ تجهيز الملف...")
+                    videoFile
+                } else {
+                    showStatus("الفيديو بلا مسار صوت. جارٍ تنزيل الصوت منفصلًا...")
+                    val audioFile = try {
+                        downloadYtDlpTrack(
+                            url = video,
+                            selector = "bestaudio[ext=m4a]/bestaudio",
+                            directory = downloadDir,
+                            outputPrefix = "audio",
+                            progressLabel = "تنزيل الصوت"
+                        )
+                    } catch (error: Exception) {
+                        throw IOException(
+                            "تعذر تنزيل مسار الصوت؛ أوقفت العملية حتى لا يُحفظ فيديو صامت. ${error.message}",
+                            error
+                        )
                     }
-                    showStatus("تنزيل الفيديو: ${progress.toInt()}% — ${line.take(100)}")
+
+                    if (!hasMediaTrack(audioFile, "audio/")) {
+                        throw IOException("لم يتضمن الملف الصوتي الذي نُزّل مسارًا صوتيًا صالحًا.")
+                    }
+
+                    val merged = File(downloadDir, "merged.mp4")
+                    mergeDownloadedStreams(videoFile, audioFile, merged)
+                    if (!hasMediaTrack(merged, "video/") || !hasMediaTrack(merged, "audio/")) {
+                        throw IOException("فشل دمج مساري الفيديو والصوت؛ الملف الناتج لا يحتوي المسارين.")
+                    }
+                    merged
                 }
-                if (response.exitCode != 0) {
-                    val details = synchronized(downloadLog) { downloadLog.toString().takeLast(1200) }
-                    throw IOException("فشل yt-dlp في تنزيل الرابط. ${details}")
+
+                if (!hasMediaTrack(readyFile, "video/") || !hasMediaTrack(readyFile, "audio/")) {
+                    throw IOException("الملف الذي تم تنزيله لا يحتوي مساري فيديو وصوت معًا.")
                 }
-                downloaded = downloadDir.listFiles()
-                    ?.filter { it.isFile && it.length() > 0L && !it.name.endsWith(".part") }
-                    ?.maxByOrNull { it.length() }
-                    ?: throw IOException("لم ينتج yt-dlp ملف فيديو قابلًا للمعالجة")
-                showStatus("اكتمل التنزيل. سيبدأ عزل الموسيقى محليًا على الهاتف...")
-                val readyFile = downloaded
-                runOnUiThread { processLocally(null, false, readyFile, alreadyProcessing = true) }
-            } catch (error: Exception) {
-                downloaded?.parentFile?.deleteRecursively()
-                finish("تعذر تنزيل الرابط على الهاتف: ${error.message}")
-            } finally {
+
+                showStatus("اكتمل التنزيل وتجهيز المسارين. سيبدأ العزل محليًا على الهاتف...")
                 runOnUiThread {
-                    linkProcessButton.isEnabled = true
-                    inspectButton.isEnabled = true
-                    startButton.isEnabled = true
+                    processLocally(null, false, readyFile, alreadyProcessing = true)
+                }
+                handedOffToLocalProcessing = true
+            } catch (error: Exception) {
+                downloadDir?.deleteRecursively()
+                finish("تعذر تنزيل الرابط على الهاتف: ${error.message ?: "خطأ غير معروف"}")
+            } finally {
+                if (!handedOffToLocalProcessing) {
+                    runOnUiThread {
+                        linkProcessButton.isEnabled = true
+                        inspectButton.isEnabled = true
+                        startButton.isEnabled = true
+                    }
                 }
             }
+        }
+    }
+
+    /**
+     * Downloads exactly one yt-dlp stream. No yt-dlp merge is requested:
+     * FFmpegKit performs any required muxing locally afterward.
+     */
+    private fun downloadYtDlpTrack(
+        url: String,
+        selector: String,
+        directory: File,
+        outputPrefix: String,
+        progressLabel: String
+    ): File {
+        val template = File(directory, "$outputPrefix.%(ext)s").absolutePath
+        val request = YoutubeDLRequest(url).apply {
+            setOutputTemplate(template)
+            addOption("--no-playlist")
+            addOption("--no-mtime")
+            addOption("--no-warnings")
+            addOption("--retries", "3")
+            addOption("--fragment-retries", "3")
+            addOption("--file-access-retries", "2")
+            addOption("--socket-timeout", "30")
+            addOption("--concurrent-fragments", "1")
+            addOption("-f", selector)
+        }
+
+        val log = StringBuilder()
+        val response = YoutubeDL.execute(request) { progress, eta, line ->
+            synchronized(log) {
+                log.append(line).append('\n')
+                if (log.length > 6000) log.delete(0, log.length - 6000)
+            }
+            showStatus("$progressLabel: ${progress.toInt()}% — ${line.take(100)}")
+        }
+
+        if (response.exitCode != 0) {
+            val details = synchronized(log) { log.toString().takeLast(1200) }
+            throw IOException("فشل yt-dlp في $progressLabel. $details")
+        }
+
+        return directory.listFiles()
+            ?.filter {
+                it.isFile && it.name.startsWith("$outputPrefix.") &&
+                    it.length() > 0L && !it.name.endsWith(".part") &&
+                    !it.name.endsWith(".ytdl")
+            }
+            ?.maxByOrNull { it.length() }
+            ?: throw IOException("لم ينتج yt-dlp ملفًا صالحًا لمرحلة $progressLabel.")
+    }
+
+    /** Checks the actual media streams rather than trusting the file extension. */
+    private fun hasMediaTrack(file: File, mimePrefix: String): Boolean {
+        val extractor = MediaExtractor()
+        return try {
+            extractor.setDataSource(file.absolutePath)
+            (0 until extractor.trackCount).any { index ->
+                val mime = extractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME).orEmpty()
+                mime.startsWith(mimePrefix, ignoreCase = true)
+            }
+        } catch (error: Exception) {
+            false
+        } finally {
+            extractor.release()
+        }
+    }
+
+    /**
+     * Muxes separate streams with stream-copy first. If the source video codec
+     * cannot be placed in MP4, retry with H.264 encoding for container compatibility.
+     */
+    private fun mergeDownloadedStreams(video: File, audio: File, output: File) {
+        val inputs = "-i ${quote(video.absolutePath)} -i ${quote(audio.absolutePath)} "
+        val copyCommand = "-hide_banner -nostdin -loglevel error -y " + inputs +
+            "-map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -b:a 192k " +
+            "-movflags +faststart ${quote(output.absolutePath)}"
+        try {
+            runFfmpeg(copyCommand)
+        } catch (copyError: Exception) {
+            output.delete()
+            val compatibleCommand = "-hide_banner -nostdin -loglevel error -y " + inputs +
+                "-map 0:v:0 -map 1:a:0 -c:v libx264 -preset ultrafast -crf 18 " +
+                "-pix_fmt yuv420p -c:a aac -b:a 192k -movflags +faststart " +
+                quote(output.absolutePath)
+            try {
+                runFfmpeg(compatibleCommand)
+            } catch (encodeError: Exception) {
+                throw IOException(
+                    "تعذر دمج الفيديو والصوت. فشل النسخ المباشر وإعادة الترميز: ${encodeError.message}",
+                    encodeError
+                )
+            }
+        }
+        if (!output.exists() || output.length() == 0L) {
+            throw IOException("لم ينتج FFmpegKit ملف فيديو مدمجًا.")
         }
     }
 
@@ -363,7 +485,7 @@ class MainActivity : AppCompatActivity() {
 
                 val raw = File(workDir, "decoded.f32")
                 runFfmpeg(
-                    "-hide_banner -nostdin -loglevel error -y -threads 1 " +
+                    "-hide_banner -nostdin -loglevel error -y " +
                         "-i ${quote(input.absolutePath)} -vn -ac 2 -ar 44100 " +
                         "-f f32le -acodec pcm_f32le ${quote(raw.absolutePath)}"
                 )
@@ -421,12 +543,12 @@ class MainActivity : AppCompatActivity() {
                 val finalMap = if (audioOnly) {
                     "-map [a] -vn -c:a libmp3lame -b:a 192k"
                 } else {
-                    "-map 0:v:0 -map [a] -c:v copy -c:a aac -b:a 192k -shortest -movflags +faststart"
+                    "-map 0:v:0 -map [a] -c:v copy -c:a aac -b:a 192k -movflags +faststart"
                 }
                 val finalFilter = if (ambience.exists() && ambience.length() > 0L) {
                     "[1:a]volume=1.0[v];[2:a]volume=0.12[o];[v][o]amix=inputs=2:duration=first:dropout_transition=0[a]"
                 } else "[1:a]anull[a]"
-                val finalCommand = "-hide_banner -nostdin -loglevel error -y -threads 1 " +
+                val finalCommand = "-hide_banner -nostdin -loglevel error -y " +
                     finalInputs + "-filter_complex " + quote(finalFilter) + " " +
                     finalMap + " ${quote(mixed.absolutePath)}"
                 runFfmpeg(finalCommand)
@@ -573,6 +695,8 @@ class MainActivity : AppCompatActivity() {
             setProcessingScreenState(false)
             if (!isFinishing && !isDestroyed) {
                 startButton.isEnabled = true
+                linkProcessButton.isEnabled = true
+                inspectButton.isEnabled = true
                 statusText.text = message
             }
         }

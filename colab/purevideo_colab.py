@@ -6,6 +6,7 @@ import os
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import uuid
@@ -43,6 +44,15 @@ def run(command: list[str], timeout: Optional[int] = None) -> subprocess.Complet
     if result.returncode != 0:
         raise RuntimeError((result.stdout or "فشل تنفيذ أمر المعالجة")[-4000:])
     return result
+
+
+def ensure_media_tools() -> None:
+    missing = [tool for tool in ("ffmpeg", "ffprobe") if shutil.which(tool) is None]
+    if missing:
+        raise RuntimeError(
+            "الأدوات المطلوبة غير متاحة: " + ", ".join(missing)
+            + ". ثبّتي FFmpeg الذي يتضمن ffmpeg وffprobe ثم أعيدي تشغيل الخدمة."
+        )
 
 
 def clean_name(name: str) -> str:
@@ -129,6 +139,7 @@ def is_video(path: Path) -> bool:
 
 
 def process_file(source: Path, original_name: str, work: Path) -> Path:
+    ensure_media_tools()
     vocal = separate_media(source, work)
     output = work / (
         "PureVideo_" + clean_name(Path(original_name).stem)
@@ -232,12 +243,13 @@ async def process_upload_start(file: UploadFile = File(...)):
 
 
 def download_and_process_url(safe_url: str, quality: str, work: Path) -> Path:
+    ensure_media_tools()
     if quality != "best":
         if not quality.isdigit() or not 144 <= int(quality) <= 4320:
             raise ValueError("اختيار الجودة غير صالح.")
-        format_selector = f"bv*[height<={int(quality)}]+ba/b[height<={int(quality)}]"
+        format_selector = f"bestvideo[height<={int(quality)}]+bestaudio/best[height<={int(quality)}]"
     else:
-        format_selector = "bv*+ba/b"
+        format_selector = "bestvideo+bestaudio/best"
     template = str(work / "download.%(ext)s")
     run(["yt-dlp", "--no-playlist", "--max-filesize", f"{MAX_UPLOAD_MB}M",
          "--js-runtimes", "deno", "-f", format_selector,

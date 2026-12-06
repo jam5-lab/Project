@@ -1,9 +1,8 @@
 package com.purevideo.offline
 
 /**
- * Builds yt-dlp format selectors from video heights discovered during inspection.
- * The selector prefers separate video/audio streams and falls back to a
- * progressive format when the site provides one.
+ * Converts discovered video heights into stable quality choices.
+ * yt-dlp selects video and audio streams separately at download time.
  */
 data class VideoQualityOption(
     val label: String,
@@ -18,18 +17,13 @@ object VideoFormatSelector {
             .sortedDescending()
 
         if (heights.isEmpty()) {
-            return listOf(
-                VideoQualityOption(
-                    label = "أفضل جودة متاحة",
-                    selector = "bestvideo+bestaudio/best"
-                )
-            )
+            return listOf(VideoQualityOption("أفضل جودة متاحة", "best"))
         }
 
         return heights.map { height ->
             VideoQualityOption(
                 label = "${height}p",
-                selector = "bestvideo[height<=${height}]+bestaudio/best[height<=${height}]/best"
+                selector = height.toString()
             )
         }
     }
