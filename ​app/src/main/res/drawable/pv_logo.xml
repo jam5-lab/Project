@@ -1,1 +1,16 @@
-<?xml version="1.0" encoding="utf-8"?><vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="72dp" android:height="72dp" android:viewportWidth="72" android:viewportHeight="72"><path android:fillColor="#17394A" android:pathData="M36,2A34,34 0,1 0,36 70A34,34 0,1 0,36 2Z"/><path android:fillColor="#39D6C5" android:pathData="M18,20L18,52Q18,55 21,55L51,55Q54,55 54,52L54,20Q54,17 51,17L21,17Q18,17 18,20Z"/><path android:fillColor="#102338" android:pathData="M29,26L29,46L45,36Z"/><path android:fillColor="#FFFFFF" android:pathData="M12,30L15,30L15,42L12,42Z M57,30L60,30L60,42L57,42Z"/></vector>
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="72dp"
+    android:height="72dp"
+    android:viewportWidth="72"
+    android:viewportHeight="72">
+    <path
+        android:fillColor="#101B35"
+        android:pathData="M18,2h36c8.84,0 16,7.16 16,16v36c0,8.84 -7.16,16 -16,16H18C9.16,70 2,62.84 2,54V18C2,9.16 9.16,2 18,2z"/>
+    <path
+        android:fillColor="#35D5C3"
+        android:pathData="M13,34h5v4h-5z M21,27h5v18h-5z M29,20h5v32h-5z M37,27h5v18h-5z M45,31h5v10h-5z"/>
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M53,28l10,8 -10,8z"/>
+</vector>
