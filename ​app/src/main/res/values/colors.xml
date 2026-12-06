@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="pv_navy">#100B24</color>
+    <color name="pv_navy">#081126</color>
     <color name="pv_accent">#38D9FF</color>
     <color name="pv_text">#FAF7FF</color>
     <color name="pv_muted">#C2B9DD</color>
     <color name="pv_purple">#8B5CF6</color>
     <color name="pv_pink">#FF6B9D</color>
     <color name="pv_cyan">#38D9FF</color>
-    <color name="pv_surface">#211A43</color>
-    <color name="pv_icon_bg">#17122F</color>
+    <color name="pv_surface">#151D3A</color>
+    <color name="pv_icon_bg">#081126</color>
 </resources>

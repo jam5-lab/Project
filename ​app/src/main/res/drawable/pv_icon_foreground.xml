@@ -1,8 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp" android:height="108dp"
-    android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#FFFFFF" android:pathData="M40,32L40,76L76,54Z"/>
-    <path android:fillColor="#38D9FF" android:pathData="M24,47L30,47L30,61L24,61Z M34,37L40,37L40,71L34,71Z M78,40L84,40L84,68L78,68Z"/>
-    <path android:fillColor="#FF6B9D" android:pathData="M46,24L52,24L52,31L46,31Z M58,77L64,77L64,84L58,84Z"/>
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Main flowing P mark -->
+    <path
+        android:fillColor="#8B5CF6"
+        android:pathData="M28,20 H58 C78,20 89,31 89,47 C89,63 78,73 58,73 H45 V89 H28 Z"/>
+    <path
+        android:fillColor="#2563EB"
+        android:pathData="M45,61 H58 C68,61 74,56 74,47 C74,38 68,33 58,33 H45 Z"/>
+    <!-- Play symbol -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M51,38 L69,47 L51,56 Z"/>
+    <!-- Audio waveform -->
+    <path
+        android:fillColor="#38D9FF"
+        android:pathData="M14,45 H19 V63 H14 Z M21,38 H26 V70 H21 Z M82,40 H87 V68 H82 Z M89,46 H94 V62 H89 Z"/>
+    <path
+        android:fillColor="#C4B5FD"
+        android:pathData="M28,13 H33 V21 H28 Z M74,79 H79 V87 H74 Z"/>
 </vector>
