@@ -274,7 +274,7 @@ class MainActivity : AppCompatActivity() {
                         this, android.R.layout.simple_spinner_dropdown_item, labels
                     )
                     qualitySpinner.setSelection(0)
-                    statusText.text = "تم فحص الفيديو: ${title.ifBlank { "بدون عنوان" }} — ${choices.size} جودة متاحة."
+                    statusText.text = "تم فحص الفيديو: ${title.ifBlank { "بدون عنوان" }} — ${labels.size} خيار جودة متاح."
                 }
             } catch (error: Exception) {
                 showStatus("تعذر فحص الرابط: ${error.message ?: "الرابط غير مدعوم أو يتطلب صلاحية وصول"}")
