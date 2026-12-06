@@ -228,16 +228,9 @@ class MainActivity : AppCompatActivity() {
                 val info = extractor.callAttr("extract_info", video, false)
                 val formats = info.get("formats")?.asList().orEmpty()
 
-                // Reject silent or video-only pages before offering a download.
-                // Some platforms expose video and audio as separate format entries.
-                val hasAudio = formats.any { format ->
-                    val codec = format.get("acodec")?.toString().orEmpty()
-                    codec.isNotBlank() && codec.lowercase() !in setOf("none", "null")
-                }
-                if (!hasAudio) {
-                    throw IOException("لم يعثر yt-dlp على مسار صوت قابل للتنزيل لهذا الرابط.")
-                }
-
+                // Do not reject a URL based on a possibly incomplete codec-metadata
+                // view from the Python bridge. yt-dlp selects the actual audio stream
+                // during download; if none is available, its download error is shown.
                 val heights = formats.mapNotNull { format ->
                     val height = format.get("height")?.toString()?.toIntOrNull() ?: 0
                     val codec = format.get("vcodec")?.toString().orEmpty()
