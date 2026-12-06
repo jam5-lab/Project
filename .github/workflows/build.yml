@@ -164,7 +164,7 @@ jobs:
                   raise SystemExit(f"APK CRC failure: {bad_entry}")
           digest = hashlib.sha256(apk.read_bytes()).hexdigest()
           pathlib.Path("app/build/outputs/apk/release/PureVideo.apk.sha256").write_text(
-              f"{digest}  PureVideo.apk\\n", encoding="utf-8"
+              f"{digest}  PureVideo.apk\n", encoding="utf-8"
           )
           print(f"APK ZIP integrity: OK")
           print(f"APK size: {apk.stat().st_size} bytes")
