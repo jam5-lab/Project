@@ -243,28 +243,32 @@ class MainActivity : AppCompatActivity() {
                 val extractor = ytDlp.callAttr("YoutubeDL", options)
                 val info = extractor.callAttr("extract_info", video, false)
                 val formats = info.get("formats")?.asList().orEmpty()
-                val choices = formats.mapNotNull { format ->
-                    val height = format.get("height")?.toJava(Int::class.javaObjectType) ?: 0
-                    val formatId = format.get("format_id")?.toString().orEmpty()
-                    val audioCodec = format.get("acodec")?.toString().orEmpty()
-                    val videoCodec = format.get("vcodec")?.toString().orEmpty()
-                    val hasAudio = audioCodec.isNotBlank() && audioCodec != "none"
-                    val hasVideo = videoCodec.isNotBlank() && videoCodec != "none"
-                    if (height > 0 && formatId.isNotBlank() && hasAudio && hasVideo) {
-                        Triple(height, formatId, format.get("ext")?.toString().orEmpty())
-                    } else null
-                }.distinctBy { it.second }.sortedByDescending { it.first }
 
-                if (choices.isEmpty()) {
-                    throw IOException("لم يعثر yt-dlp على صيغ فيديو وصوت مدمجة قابلة للتنزيل")
+                // Most platforms publish video-only and audio-only streams separately.
+                // Build a quality selector that lets yt-dlp download both and merge them
+                // locally with FFmpeg, while retaining a progressive-format fallback.
+                val heights = formats.mapNotNull { format ->
+                    val height = format.get("height")?.toJava(Int::class.javaObjectType) ?: 0
+                    val videoCodec = format.get("vcodec")?.toString().orEmpty()
+                    val hasVideo = videoCodec.isNotBlank() && videoCodec != "none"
+                    if (hasVideo && height > 0) height else null
+                }.distinct().sortedDescending()
+
+                val selectors = if (heights.isEmpty()) {
+                    listOf("bestvideo+bestaudio/best")
+                } else {
+                    heights.map { height ->
+                        "bestvideo[height<=${height}]+bestaudio/best[height<=${height}]/best"
+                    }
                 }
-                val labels = choices.map { (height, _, ext) ->
-                    "${height}p" + if (ext.isNotBlank()) " · ${ext}" else ""
+                val labels = if (heights.isEmpty()) {
+                    listOf("أفضل جودة متاحة")
+                } else {
+                    heights.map { "${it}p" }
                 }
-                val ids = choices.map { it.second }
                 val title = info.get("title")?.toString().orEmpty()
                 runOnUiThread {
-                    selectedFormatIds = ids
+                    selectedFormatIds = selectors
                     inspectedUrl = video
                     qualitySpinner.adapter = ArrayAdapter(
                         this, android.R.layout.simple_spinner_dropdown_item, labels
@@ -312,8 +316,9 @@ class MainActivity : AppCompatActivity() {
                     addOption("--no-playlist")
                     addOption("--no-mtime")
                     addOption("--no-warnings")
-                    // Select a progressive format (audio + video) to avoid a remote merge.
+                    // Allow separate video/audio streams and merge them on-device.
                     addOption("-f", chosenFormatId)
+                    addOption("--merge-output-format", "mp4")
                 }
                 val response = YoutubeDL.execute(request) { progress, eta, line ->
                     showStatus("تنزيل الفيديو: ${progress.toInt()}% — ${line.take(100)}")
@@ -389,17 +394,25 @@ class MainActivity : AppCompatActivity() {
 
                 val stems = File(workDir, "stems").apply { mkdirs() }
                 showStatus("جاري عزل الموسيقى محليًا. قد تستغرق العملية وقتًا...")
+                // The engine uses one memory-heavy Demucs segment at a time.
+                // Give its internal math pool up to four cores: two cores left the
+                // phone underutilized, while an unlimited pool can make the UI less responsive.
+                val computeCores = Runtime.getRuntime().availableProcessors().coerceIn(1, 4)
                 NativeEngine.separate(
                     prepared.absolutePath,
                     stems.absolutePath,
                     selected = setOf("vocals", "other"),
                     threads = 1,
-                    // Limit CPU worker threads on phones so inference does not starve Android's UI.
-                    // This changes scheduling only; model weights and separation quality stay the same.
-                    computeThreads = minOf(2, Runtime.getRuntime().availableProcessors().coerceAtLeast(1)),
+                    computeThreads = computeCores,
                     gpu = true
                 ) { fraction, stage ->
-                    showProgress("عزل الموسيقى: ${(fraction * 100).toInt()}%")
+                    val percent = (fraction * 100).toInt()
+                    val message = if (fraction <= 0f) {
+                        "جارٍ تحليل أول مقطع صوتي؛ سيظهر التقدم بعد اكتماله..."
+                    } else {
+                        "عزل الموسيقى: ${percent}%"
+                    }
+                    showProgress(message)
                     true
                 }
 
