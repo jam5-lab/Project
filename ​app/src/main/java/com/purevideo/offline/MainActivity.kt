@@ -8,7 +8,9 @@ import android.os.Bundle
 import android.provider.MediaStore
 import android.util.Log
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
+import android.widget.LinearLayout
 import android.widget.Spinner
 import android.widget.ArrayAdapter
 import org.json.JSONObject
@@ -71,13 +73,16 @@ class MainActivity : AppCompatActivity() {
         inspectButton = findViewById(R.id.inspectUrlBtn)
         linkProcessButton = findViewById(R.id.processUrlBtn)
         updateButton = findViewById(R.id.checkUpdatesBtn)
+        findViewById<Button>(R.id.appInfoSettingsBtn).setOnClickListener { showInfoAndSettingsMenu() }
 
         acceptSharedMedia(intent)
         acceptSharedLink(intent)
         inspectButton.setOnClickListener { inspectRemoteUrl() }
         linkProcessButton.setOnClickListener { processRemoteUrl() }
         updateButton.setOnClickListener { checkForUpdates(showUpToDate = true) }
-        checkForUpdates(showUpToDate = false)
+        if (settings().getBoolean(KEY_AUTO_CHECK_UPDATES, true)) {
+            checkForUpdates(showUpToDate = false)
+        }
 
         selectButton.setOnClickListener {
             if (!processing.get()) picker.launch(arrayOf("video/*", "audio/*"))
@@ -113,6 +118,97 @@ class MainActivity : AppCompatActivity() {
         } else if (incoming?.action == Intent.ACTION_VIEW) {
             linkInput.setText(incoming.dataString.orEmpty())
             statusText.text = "تم استلام الرابط. افحصيه لتنزيله ومعالجته على الهاتف."
+        }
+    }
+
+    private fun settings() = getSharedPreferences("purevideo_settings", MODE_PRIVATE)
+
+    private fun showInfoAndSettingsMenu() {
+        AlertDialog.Builder(this)
+            .setTitle("PureVideo")
+            .setItems(arrayOf("معلومات التطبيق", "الإعدادات")) { _, choice ->
+                if (choice == 0) showAppInformation() else showAppSettings()
+            }
+            .setNegativeButton("إغلاق", null)
+            .show()
+    }
+
+    private fun showAppInformation() {
+        val model = File(filesDir, MODEL_FILE)
+        val modelInfo = if (model.exists() && model.length() >= MIN_MODEL_BYTES) {
+            "موجود محليًا — ${model.length() / (1024 * 1024)} MB"
+        } else {
+            "غير موجود؛ يحتاج إلى تنزيل أول مرة"
+        }
+        val freeBytes = filesDir.usableSpace
+        val totalBytes = filesDir.totalSpace
+        val device = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
+        val details = """
+            اسم التطبيق: PureVideo
+            الإصدار: ${BuildConfig.VERSION_NAME}
+            رقم البناء: ${BuildConfig.VERSION_CODE}
+            معرّف الحزمة: ${packageName}
+
+            نظام التشغيل: Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})
+            الجهاز: ${device}
+            أنوية المعالج المتاحة: ${Runtime.getRuntime().availableProcessors()}
+
+            محرك العزل: مكتبة Native Demucs مضمّنة في التطبيق
+            نموذج HTDemucs 6s: ${modelInfo}
+
+            مساحة التطبيق المتاحة: ${freeBytes / (1024 * 1024)} MB
+            إجمالي مساحة وحدة التخزين: ${totalBytes / (1024 * 1024)} MB
+
+            الملفات المحلية تُعالج على الجهاز. لا يُحذف الملف الأصلي عند نجاح المعالجة.
+        """.trimIndent()
+        AlertDialog.Builder(this)
+            .setTitle("معلومات التطبيق")
+            .setMessage(details)
+            .setPositiveButton("حسنًا", null)
+            .setNeutralButton("الإعدادات") { _, _ -> showAppSettings() }
+            .show()
+    }
+
+    private fun showAppSettings() {
+        val prefs = settings()
+        val labels = arrayOf(
+            "التحقق تلقائيًا من التحديثات عند فتح التطبيق",
+            "إبقاء الشاشة مضاءة أثناء المعالجة",
+            "عرض تفاصيل مراحل المعالجة ونسب التقدم"
+        )
+        val keys = arrayOf(
+            KEY_AUTO_CHECK_UPDATES,
+            KEY_KEEP_SCREEN_ON,
+            KEY_DETAILED_PROGRESS
+        )
+        val checked = BooleanArray(keys.size) { index ->
+            prefs.getBoolean(keys[index], true)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("إعدادات PureVideo")
+            .setMultiChoiceItems(labels, checked) { _, which, isChecked ->
+                prefs.edit().putBoolean(keys[which], isChecked).apply()
+                if (which == 1 && !processing.get()) {
+                    window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+            }
+            .setPositiveButton("تم", null)
+            .setNeutralButton("معلومات التطبيق") { _, _ -> showAppInformation() }
+            .show()
+    }
+
+    private fun setProcessingScreenState(active: Boolean) {
+        val keepAwake = settings().getBoolean(KEY_KEEP_SCREEN_ON, true)
+        if (active && keepAwake) {
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
+
+    private fun showProgress(message: String) {
+        if (settings().getBoolean(KEY_DETAILED_PROGRESS, true)) {
+            showStatus(message)
         }
     }
 
@@ -231,7 +327,7 @@ class MainActivity : AppCompatActivity() {
                     ?: throw IOException("لم ينتج yt-dlp ملف فيديو قابلًا للمعالجة")
                 showStatus("اكتمل التنزيل. سيبدأ عزل الموسيقى محليًا على الهاتف...")
                 val readyFile = downloaded
-                runOnUiThread { processLocally(null, false, readyFile) }
+                runOnUiThread { processLocally(null, false, readyFile, alreadyProcessing = true) }
             } catch (error: Exception) {
                 downloaded?.parentFile?.deleteRecursively()
                 finish("تعذر تنزيل الرابط على الهاتف: ${error.message}")
@@ -245,8 +341,9 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun processLocally(sourceUri: Uri?, audioOnly: Boolean, downloadedFile: File? = null) {
-        if (!processing.compareAndSet(false, true)) return
+    private fun processLocally(sourceUri: Uri?, audioOnly: Boolean, downloadedFile: File? = null, alreadyProcessing: Boolean = false) {
+        if (!alreadyProcessing && !processing.compareAndSet(false, true)) return
+        setProcessingScreenState(true)
         startButton.isEnabled = false
         statusText.text = "جاري تجهيز محرك العزل المحلي..."
 
@@ -288,7 +385,7 @@ class MainActivity : AppCompatActivity() {
                 engineReady = true
                 val prepared = File(workDir, "prepared.f32")
                 NativeEngine.prepareInput(raw.absolutePath, 44100, 2, prepared.absolutePath) { fraction, stage ->
-                    showStatus("تجهيز الصوت: ${(fraction * 100).toInt()}%")
+                    showProgress("تجهيز الصوت: ${(fraction * 100).toInt()}%")
                     true
                 }
 
@@ -304,7 +401,7 @@ class MainActivity : AppCompatActivity() {
                     computeThreads = minOf(2, Runtime.getRuntime().availableProcessors().coerceAtLeast(1)),
                     gpu = true
                 ) { fraction, stage ->
-                    showStatus("عزل الموسيقى: ${(fraction * 100).toInt()}%")
+                    showProgress("عزل الموسيقى: ${(fraction * 100).toInt()}%")
                     true
                 }
 
@@ -473,6 +570,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun finish(message: String) {
         processing.set(false)
+        setProcessingScreenState(false)
         runOnUiThread {
             if (!isFinishing && !isDestroyed) {
                 startButton.isEnabled = true
@@ -487,6 +585,7 @@ class MainActivity : AppCompatActivity() {
      * workflow, so users do not need to search for workflow artifacts manually.
      */
     private fun checkForUpdates(showUpToDate: Boolean) {
+        if (!showUpToDate && !settings().getBoolean(KEY_AUTO_CHECK_UPDATES, true)) return
         if (!updateChecking.compareAndSet(false, true)) return
         updateButton.isEnabled = false
         if (showUpToDate) statusText.text = "جارٍ التحقق من وجود تحديث..."
@@ -599,12 +698,16 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         if (engineReady) NativeEngine.cancel()
+        window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         worker.shutdown()
         super.onDestroy()
     }
 
     companion object {
         private const val TAG = "PureVideo"
+        private const val KEY_AUTO_CHECK_UPDATES = "auto_check_updates"
+        private const val KEY_KEEP_SCREEN_ON = "keep_screen_on"
+        private const val KEY_DETAILED_PROGRESS = "detailed_progress"
         private const val MODEL_FILE = "htdemucs_6s.safetensors"
         private const val MIN_MODEL_BYTES = 50_000_000L
         private const val MODEL_SHA256 = "d2a1745f0744721f6b8ca5bf469b67c651ea5ed1b52998cab033b2158609d411"
