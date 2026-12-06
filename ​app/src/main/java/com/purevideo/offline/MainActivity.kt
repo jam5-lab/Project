@@ -568,8 +568,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun finish(message: String) {
         processing.set(false)
-        setProcessingScreenState(false)
         runOnUiThread {
+            setProcessingScreenState(false)
             if (!isFinishing && !isDestroyed) {
                 startButton.isEnabled = true
                 statusText.text = message
