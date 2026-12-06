@@ -134,35 +134,19 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showAppInformation() {
-        val model = File(filesDir, MODEL_FILE)
-        val modelInfo = if (model.exists() && model.length() >= MIN_MODEL_BYTES) {
-            "موجود محليًا — ${model.length() / (1024 * 1024)} MB"
-        } else {
-            "غير موجود؛ يحتاج إلى تنزيل أول مرة"
-        }
-        val freeBytes = filesDir.usableSpace
-        val totalBytes = filesDir.totalSpace
-        val device = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
+        // Public-facing information only. Keep device diagnostics and internal
+        // implementation details out of the user-facing app information screen.
         val details = """
-            اسم التطبيق: PureVideo
+            PureVideo
             الإصدار: ${BuildConfig.VERSION_NAME}
-            رقم البناء: ${BuildConfig.VERSION_CODE}
-            معرّف الحزمة: ${packageName}
 
-            نظام التشغيل: Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})
-            الجهاز: ${device}
-            أنوية المعالج المتاحة: ${Runtime.getRuntime().availableProcessors()}
+            يساعدك التطبيق على تقليل الموسيقى مع الحفاظ على الصوت البشري قدر الإمكان.
 
-            محرك العزل: مكتبة Native Demucs مضمّنة في التطبيق
-            نموذج HTDemucs 6s: ${modelInfo}
-
-            مساحة التطبيق المتاحة: ${freeBytes / (1024 * 1024)} MB
-            إجمالي مساحة وحدة التخزين: ${totalBytes / (1024 * 1024)} MB
-
-            الملفات المحلية تُعالج على الجهاز. لا يُحذف الملف الأصلي عند نجاح المعالجة.
+            تتم معالجة الملفات المختارة من الجهاز محليًا على الهاتف، ولا يُحذف الملف الأصلي بعد المعالجة.
+            يتطلب فحص الروابط العامة وتنزيلها اتصالًا بالإنترنت.
         """.trimIndent()
         AlertDialog.Builder(this)
-            .setTitle("معلومات التطبيق")
+            .setTitle("حول PureVideo")
             .setMessage(details)
             .setPositiveButton("حسنًا", null)
             .setNeutralButton("الإعدادات") { _, _ -> showAppSettings() }
