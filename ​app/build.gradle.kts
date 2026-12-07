@@ -6,7 +6,6 @@ plugins {
 android {
     namespace = "com.purevideo.offline"
     compileSdk = 35
-    ndkVersion = "27.2.12479018"
 
     buildFeatures {
         // Generate BuildConfig.VERSION_CODE for the in-app updater.
@@ -25,16 +24,6 @@ android {
             abiFilters += listOf("arm64-v8a")
         }
 
-        externalNativeBuild {
-            cmake {
-                arguments += listOf(
-                    "-DSDENGINE_JNI=ON",
-                    "-DSDENGINE_JNI_CLASS=com/purevideo/offline/NativeEngine",
-                    "-DSDENGINE_TOOLS=OFF"
-                )
-                cppFlags += listOf("-std=c++17")
-            }
-        }
     }
 
     signingConfigs {
@@ -77,12 +66,6 @@ android {
         jvmTarget = "17"
     }
 
-    externalNativeBuild {
-        cmake {
-            path = file("src/main/cpp/CMakeLists.txt")
-            version = "3.22.1"
-        }
-    }
 
     packaging {
         jniLibs {
