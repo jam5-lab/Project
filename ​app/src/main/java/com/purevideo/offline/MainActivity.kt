@@ -474,7 +474,9 @@ class MainActivity : AppCompatActivity() {
                 concatList.delete()
                 val chunkCount = ceil(durationSeconds / CHUNK_SECONDS.toDouble()).toInt().coerceAtLeast(1)
 
-                for (chunkIndex in 0 until chunkCount) {
+                var mdxProcessor: MdxEngine.Processor? = null
+                try {
+                    for (chunkIndex in 0 until chunkCount) {
                     val partFile = File(partsDir, String.format(Locale.US, "audio_%04d.flac", chunkIndex))
                     if (partFile.isFile && partFile.length() > 1024L) {
                         appendConcatEntry(concatList, partFile)
@@ -511,10 +513,8 @@ class MainActivity : AppCompatActivity() {
 
                     val separatedRaw = File(segmentDir, "vocals.f32")
                     showStatus("التحقق من نموذج العزل MDX-Net 3_9662...")
-                    MdxEngine.separate(
+                    val processor = mdxProcessor ?: MdxEngine.Processor(
                         this,
-                        raw,
-                        separatedRaw,
                         modelProgress = { downloaded, total ->
                             val percent = if (total <= 0L) 0 else
                                 (downloaded * 100L / total).toInt()
@@ -522,7 +522,8 @@ class MainActivity : AppCompatActivity() {
                             val totalMb = String.format(Locale.US, "%.1f", total / 1_048_576.0)
                             showStatus("تنزيل نموذج العزل لأول مرة: $percent% ($downloadedMb من $totalMb MB)")
                         }
-                    ) { done, total ->
+                    ).also { mdxProcessor = it }
+                    processor.separate(raw, separatedRaw) { done, total ->
                         val fraction = if (total <= 0) 0f else done.toFloat() / total
                         val overall = ((chunkIndex + fraction) / chunkCount * 100).toInt()
                         showStatus("عزل 3_9662: $overall% — المقطع ${chunkIndex + 1} من $chunkCount (CPU)")
@@ -571,6 +572,9 @@ class MainActivity : AppCompatActivity() {
                     }
                     appendConcatEntry(concatList, partFile)
                     segmentDir.deleteRecursively()
+                    }
+                } finally {
+                    mdxProcessor?.close()
                 }
 
                 if (!concatList.isFile || concatList.length() == 0L) {
