@@ -33,18 +33,23 @@ object MdxEngine {
     private const val COMPENSATE = 1.035f
     private const val OVERLAP = 0.25
 
-    fun separate(
+    /**
+     * Holds one ONNX Runtime session for an entire multi-part job. Reusing it avoids
+     * repeatedly creating and optimizing the model session for every five-minute part.
+     */
+    class Processor(
         context: Context,
-        inputF32: File,
-        outputF32: File,
-        modelProgress: (Long, Long) -> Unit = { _, _ -> },
-        progress: (Int, Int) -> Unit
-    ) {
-        val modelFile = ensureModel(context, modelProgress)
-        PcmFileReader(inputF32).use { source ->
-            PcmFileWriter(outputF32).use { writer ->
-                val ortModel = CpuOrtSpectrogramModel(modelFile)
-                try {
+        modelProgress: (Long, Long) -> Unit = { _, _ -> }
+    ) : AutoCloseable {
+        private val ortModel = CpuOrtSpectrogramModel(ensureModel(context, modelProgress))
+
+        fun separate(
+            inputF32: File,
+            outputF32: File,
+            progress: (Int, Int) -> Unit
+        ) {
+            PcmFileReader(inputF32).use { source ->
+                PcmFileWriter(outputF32).use { writer ->
                     val separator = MdxSeparator(
                         MdxParams(N_FFT, DIM_F, DIM_T, HOP, COMPENSATE, OVERLAP),
                         ortModel
@@ -59,10 +64,25 @@ object MdxEngine {
                             writer.write(left, right, 0, count)
                         }) { done, total -> progress(done, total) }
                     }
-                } finally {
-                    ortModel.close()
                 }
             }
+        }
+
+        override fun close() {
+            ortModel.close()
+        }
+    }
+
+    /** Backwards-compatible one-file entry point. */
+    fun separate(
+        context: Context,
+        inputF32: File,
+        outputF32: File,
+        modelProgress: (Long, Long) -> Unit = { _, _ -> },
+        progress: (Int, Int) -> Unit
+    ) {
+        Processor(context, modelProgress).use { processor ->
+            processor.separate(inputF32, outputF32, progress)
         }
     }
 
