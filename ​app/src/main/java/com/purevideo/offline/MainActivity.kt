@@ -164,6 +164,10 @@ class MainActivity : AppCompatActivity() {
                 val extractor = ytDlp.callAttr("YoutubeDL", options)
                 val info = extractor.callAttr("extract_info", video, false)
                 val formats = info.get("formats")?.asList().orEmpty()
+                // YouTube and many modern platforms expose adaptive streams:
+                // video-only formats plus a separate audio-only format. Do not
+                // reject them just because they are not progressive (combined).
+                // yt-dlp will merge the selected video stream with best audio.
                 val choices = formats.mapNotNull { format ->
                     val height = format.get("height")?.toJava(Int::class.javaObjectType) ?: 0
                     val formatId = format.get("format_id")?.toString().orEmpty()
@@ -171,10 +175,15 @@ class MainActivity : AppCompatActivity() {
                     val videoCodec = format.get("vcodec")?.toString().orEmpty()
                     val hasAudio = audioCodec.isNotBlank() && audioCodec != "none"
                     val hasVideo = videoCodec.isNotBlank() && videoCodec != "none"
-                    if (height > 0 && formatId.isNotBlank() && hasAudio && hasVideo) {
-                        Triple(height, formatId, format.get("ext")?.toString().orEmpty())
+                    if (height > 0 && formatId.isNotBlank() && hasVideo) {
+                        val selector = if (hasAudio) formatId else "$formatId+bestaudio/best"
+                        val bitrate = format.get("tbr")?.toJava(Double::class.javaObjectType) ?: 0.0
+                        Pair(bitrate, Triple(height, selector, format.get("ext")?.toString().orEmpty()))
                     } else null
-                }.distinctBy { it.second }.sortedByDescending { it.first }
+                }.sortedByDescending { it.first }
+                    .distinctBy { it.second.first }
+                    .map { it.second }
+                    .sortedByDescending { it.first }
 
                 if (choices.isEmpty()) {
                     throw IOException("لم يعثر yt-dlp على صيغ فيديو وصوت مدمجة قابلة للتنزيل")
@@ -233,7 +242,7 @@ class MainActivity : AppCompatActivity() {
                     addOption("--no-playlist")
                     addOption("--no-mtime")
                     addOption("--no-warnings")
-                    // Select a progressive format (audio + video) to avoid a remote merge.
+                    // Adaptive formats are selected as video+bestaudio; yt-dlp merges them locally with FFmpeg.
                     addOption("-f", chosenFormatId)
                 }
                 val response = YoutubeDL.execute(request) { progress, eta, line ->
