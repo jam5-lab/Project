@@ -155,8 +155,8 @@ class MainActivity : AppCompatActivity() {
                 val python = Python.getInstance()
                 val ytDlp = python.getModule("yt_dlp")
                 val options = python.getBuiltins().callAttr("dict")
-                // Chaquopy PyObject.put() sets Python attributes, not dictionary keys.
-                // Use __setitem__ so yt-dlp receives a normal params dictionary.
+                // PyObject.put can be interpreted as attribute assignment by the
+                // Java-Python bridge. Use Python's mapping protocol explicitly.
                 options.callAttr("__setitem__", "quiet", true)
                 options.callAttr("__setitem__", "no_warnings", true)
                 options.callAttr("__setitem__", "skip_download", true)
@@ -164,43 +164,45 @@ class MainActivity : AppCompatActivity() {
                 val extractor = ytDlp.callAttr("YoutubeDL", options)
                 val info = extractor.callAttr("extract_info", video, false)
                 val formats = info.get("formats")?.asList().orEmpty()
-                // YouTube and many modern platforms expose adaptive streams:
-                // video-only formats plus a separate audio-only format. Do not
-                // reject them just because they are not progressive (combined).
-                // yt-dlp will merge the selected video stream with best audio.
-                val choices = formats.mapNotNull { format ->
-                    val height = format.get("height")?.toJava(Int::class.javaObjectType) ?: 0
-                    val formatId = format.get("format_id")?.toString().orEmpty()
-                    val audioCodec = format.get("acodec")?.toString().orEmpty()
-                    val videoCodec = format.get("vcodec")?.toString().orEmpty()
-                    val hasAudio = audioCodec.isNotBlank() && audioCodec != "none"
-                    val hasVideo = videoCodec.isNotBlank() && videoCodec != "none"
-                    if (height > 0 && formatId.isNotBlank() && hasVideo) {
-                        val selector = if (hasAudio) formatId else "$formatId+bestaudio/best"
-                        val bitrate = format.get("tbr")?.toJava(Double::class.javaObjectType) ?: 0.0
-                        Pair(bitrate, Triple(height, selector, format.get("ext")?.toString().orEmpty()))
-                    } else null
-                }.sortedByDescending { it.first }
-                    .distinctBy { it.second.first }
-                    .map { it.second }
-                    .sortedByDescending { it.first }
 
-                if (choices.isEmpty()) {
-                    throw IOException("لم يعثر yt-dlp على صيغ فيديو وصوت مدمجة قابلة للتنزيل")
+                // Do not reject a URL based on a possibly incomplete codec-metadata
+                // view from the Python bridge. yt-dlp selects the actual audio stream
+                // during download; if none is available, its download error is shown.
+                val formatOptions = formats.mapNotNull { format ->
+                    val formatId = format.get("format_id")?.toString().orEmpty()
+                    val videoCodec = format.get("vcodec")?.toString().orEmpty()
+                    if (formatId.isBlank() || videoCodec.isBlank() ||
+                        videoCodec.equals("none", ignoreCase = true)
+                    ) {
+                        null
+                    } else {
+                        VideoFormatOption(
+                            formatId = formatId,
+                            extension = format.get("ext")?.toString()?.takeIf { it.isNotBlank() } ?: "unknown",
+                            width = format.get("width")?.toString()?.toIntOrNull() ?: 0,
+                            height = format.get("height")?.toString()?.toIntOrNull() ?: 0,
+                            fps = format.get("fps")?.toString()?.toDoubleOrNull() ?: 0.0,
+                            videoCodec = videoCodec,
+                            audioCodec = format.get("acodec")?.toString().orEmpty()
+                        )
+                    }
                 }
-                val labels = choices.map { (height, _, ext) ->
-                    "${height}p" + if (ext.isNotBlank()) " · ${ext}" else ""
-                }
-                val ids = choices.map { it.second }
+                val availableFormats = VideoFormatSelector.fromFormats(formatOptions)
+                val selectors = availableFormats.map { it.formatId }
+                val labels = availableFormats.map { it.label }
                 val title = info.get("title")?.toString().orEmpty()
                 runOnUiThread {
-                    selectedFormatIds = ids
+                    selectedFormatIds = selectors
                     inspectedUrl = video
                     qualitySpinner.adapter = ArrayAdapter(
                         this, android.R.layout.simple_spinner_dropdown_item, labels
                     )
                     qualitySpinner.setSelection(0)
-                    statusText.text = "تم فحص الفيديو: ${title.ifBlank { "بدون عنوان" }} — ${choices.size} جودة متاحة."
+                    statusText.text = if (labels.isEmpty()) {
+                        "لم يعثر الرابط على صيغ فيديو قابلة للتنزيل."
+                    } else {
+                        "تم فحص الفيديو: ${title.ifBlank { "بدون عنوان" }} — ${labels.size} صيغة فيديو متاحة."
+                    }
                 }
             } catch (error: Exception) {
                 showStatus("تعذر فحص الرابط: ${error.message ?: "الرابط غير مدعوم أو يتطلب صلاحية وصول"}")
@@ -222,55 +224,190 @@ class MainActivity : AppCompatActivity() {
             return
         }
         if (!processing.compareAndSet(false, true)) return
-        val chosenFormatId = selectedFormatIds.getOrNull(qualitySpinner.selectedItemPosition)
+
+        val selectedFormatId = selectedFormatIds.getOrNull(qualitySpinner.selectedItemPosition)
             ?: selectedFormatIds.first()
         linkProcessButton.isEnabled = false
         inspectButton.isEnabled = false
         startButton.isEnabled = false
         statusText.text = "جارٍ تنزيل الفيديو بالجودة المختارة إلى الهاتف..."
+
         worker.execute {
-            var downloaded: File? = null
+            var handedOffToLocalProcessing = false
+            var downloadDir: File? = null
             try {
                 initializeDownloader()
-                val downloadDir = File(cacheDir, "purevideo_download").apply {
+                downloadDir = File(cacheDir, "purevideo_download").apply {
                     deleteRecursively()
                     mkdirs()
                 }
-                val outputTemplate = File(downloadDir, "source.%(ext)s").absolutePath
-                val request = YoutubeDLRequest(video).apply {
-                    setOutputTemplate(outputTemplate)
-                    addOption("--no-playlist")
-                    addOption("--no-mtime")
-                    addOption("--no-warnings")
-                    // Adaptive formats are selected as video+bestaudio; yt-dlp merges them locally with FFmpeg.
-                    addOption("-f", chosenFormatId)
+
+                // Download the exact format selected by the user, including its container
+                // and codec. If it has no audio, the audio stream is fetched separately.
+                val videoSelector = selectedFormatId
+                val videoFile = downloadYtDlpTrack(
+                    url = video,
+                    selector = videoSelector,
+                    directory = downloadDir,
+                    outputPrefix = "video",
+                    progressLabel = "تنزيل الفيديو"
+                )
+
+                val readyFile = if (hasMediaTrack(videoFile, "audio/")) {
+                    showStatus("الفيديو يحتوي على الصوت بالفعل. جارٍ تجهيز الملف...")
+                    videoFile
+                } else {
+                    showStatus("الفيديو بلا مسار صوت. جارٍ تنزيل الصوت منفصلًا...")
+                    val audioFile = try {
+                        downloadYtDlpTrack(
+                            url = video,
+                            selector = "bestaudio[ext=m4a]/bestaudio",
+                            directory = downloadDir,
+                            outputPrefix = "audio",
+                            progressLabel = "تنزيل الصوت"
+                        )
+                    } catch (error: Exception) {
+                        throw IOException(
+                            "تعذر تنزيل مسار الصوت؛ أوقفت العملية حتى لا يُحفظ فيديو صامت. ${error.message}",
+                            error
+                        )
+                    }
+
+                    if (!hasMediaTrack(audioFile, "audio/")) {
+                        throw IOException("لم يتضمن الملف الصوتي الذي نُزّل مسارًا صوتيًا صالحًا.")
+                    }
+
+                    val merged = File(downloadDir, "merged.mp4")
+                    mergeDownloadedStreams(videoFile, audioFile, merged)
+                    if (!hasMediaTrack(merged, "video/") || !hasMediaTrack(merged, "audio/")) {
+                        throw IOException("فشل دمج مساري الفيديو والصوت؛ الملف الناتج لا يحتوي المسارين.")
+                    }
+                    merged
                 }
-                val response = YoutubeDL.execute(request) { progress, eta, line ->
-                    showStatus("تنزيل الفيديو: ${progress.toInt()}% — ${line.take(100)}")
+
+                if (!hasMediaTrack(readyFile, "video/") || !hasMediaTrack(readyFile, "audio/")) {
+                    throw IOException("الملف الذي تم تنزيله لا يحتوي مساري فيديو وصوت معًا.")
                 }
-                if (response.exitCode != 0) throw IOException("فشل yt-dlp في تنزيل الرابط")
-                downloaded = downloadDir.listFiles()
-                    ?.filter { it.isFile && it.length() > 0L && !it.name.endsWith(".part") }
-                    ?.maxByOrNull { it.length() }
-                    ?: throw IOException("لم ينتج yt-dlp ملف فيديو قابلًا للمعالجة")
-                showStatus("اكتمل التنزيل. سيبدأ عزل الموسيقى محليًا على الهاتف...")
-                val readyFile = downloaded
-                runOnUiThread { processLocally(null, false, readyFile) }
-            } catch (error: Exception) {
-                downloaded?.parentFile?.deleteRecursively()
-                finish("تعذر تنزيل الرابط على الهاتف: ${error.message}")
-            } finally {
+
+                showStatus("اكتمل التنزيل وتجهيز المسارين. سيبدأ العزل محليًا على الهاتف...")
                 runOnUiThread {
-                    linkProcessButton.isEnabled = true
-                    inspectButton.isEnabled = true
-                    startButton.isEnabled = true
+                    processLocally(null, false, readyFile, alreadyProcessing = true)
+                }
+                handedOffToLocalProcessing = true
+            } catch (error: Exception) {
+                downloadDir?.deleteRecursively()
+                finish("تعذر تنزيل الرابط على الهاتف: ${error.message ?: "خطأ غير معروف"}")
+            } finally {
+                if (!handedOffToLocalProcessing) {
+                    runOnUiThread {
+                        linkProcessButton.isEnabled = true
+                        inspectButton.isEnabled = true
+                        startButton.isEnabled = true
+                    }
                 }
             }
         }
     }
 
-    private fun processLocally(sourceUri: Uri?, audioOnly: Boolean, downloadedFile: File? = null) {
-        if (!processing.compareAndSet(false, true)) return
+    /**
+     * Downloads exactly one yt-dlp stream. No yt-dlp merge is requested:
+     * FFmpegKit performs any required muxing locally afterward.
+     */
+    private fun downloadYtDlpTrack(
+        url: String,
+        selector: String,
+        directory: File,
+        outputPrefix: String,
+        progressLabel: String
+    ): File {
+        val template = File(directory, "$outputPrefix.%(ext)s").absolutePath
+        val request = YoutubeDLRequest(url).apply {
+            setOutputTemplate(template)
+            addOption("--no-playlist")
+            addOption("--no-mtime")
+            addOption("--no-warnings")
+            addOption("--retries", "3")
+            addOption("--fragment-retries", "3")
+            addOption("--file-access-retries", "2")
+            addOption("--socket-timeout", "30")
+            addOption("--concurrent-fragments", "1")
+            addOption("-f", selector)
+        }
+
+        val log = StringBuilder()
+        val response = YoutubeDL.execute(request) { progress, eta, line ->
+            synchronized(log) {
+                log.append(line).append('\n')
+                if (log.length > 6000) log.delete(0, log.length - 6000)
+            }
+            showStatus("$progressLabel: ${progress.toInt()}% — ${line.take(100)}")
+        }
+
+        if (response.exitCode != 0) {
+            val details = synchronized(log) { log.toString().takeLast(1200) }
+            throw IOException("فشل yt-dlp في $progressLabel. $details")
+        }
+
+        return directory.listFiles()
+            ?.filter {
+                it.isFile && it.name.startsWith("$outputPrefix.") &&
+                    it.length() > 0L && !it.name.endsWith(".part") &&
+                    !it.name.endsWith(".ytdl")
+            }
+            ?.maxByOrNull { it.length() }
+            ?: throw IOException("لم ينتج yt-dlp ملفًا صالحًا لمرحلة $progressLabel.")
+    }
+
+    /** Checks the actual media streams rather than trusting the file extension. */
+    private fun hasMediaTrack(file: File, mimePrefix: String): Boolean {
+        val extractor = MediaExtractor()
+        return try {
+            extractor.setDataSource(file.absolutePath)
+            (0 until extractor.trackCount).any { index ->
+                val mime = extractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME).orEmpty()
+                mime.startsWith(mimePrefix, ignoreCase = true)
+            }
+        } catch (error: Exception) {
+            false
+        } finally {
+            extractor.release()
+        }
+    }
+
+    /**
+     * Muxes separate streams with stream-copy first. If the source video codec
+     * cannot be placed in MP4, retry with H.264 encoding for container compatibility.
+     */
+    private fun mergeDownloadedStreams(video: File, audio: File, output: File) {
+        val inputs = "-i ${quote(video.absolutePath)} -i ${quote(audio.absolutePath)} "
+        val copyCommand = "-hide_banner -nostdin -loglevel error -y " + inputs +
+            "-map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -b:a 192k " +
+            "-movflags +faststart ${quote(output.absolutePath)}"
+        try {
+            runFfmpeg(copyCommand)
+        } catch (copyError: Exception) {
+            output.delete()
+            val compatibleCommand = "-hide_banner -nostdin -loglevel error -y " + inputs +
+                "-map 0:v:0 -map 1:a:0 -c:v libx264 -preset ultrafast -crf 18 " +
+                "-pix_fmt yuv420p -c:a aac -b:a 192k -movflags +faststart " +
+                quote(output.absolutePath)
+            try {
+                runFfmpeg(compatibleCommand)
+            } catch (encodeError: Exception) {
+                throw IOException(
+                    "تعذر دمج الفيديو والصوت. فشل النسخ المباشر وإعادة الترميز: ${encodeError.message}",
+                    encodeError
+                )
+            }
+        }
+        if (!output.exists() || output.length() == 0L) {
+            throw IOException("لم ينتج FFmpegKit ملف فيديو مدمجًا.")
+        }
+    }
+
+    private fun processLocally(sourceUri: Uri?, audioOnly: Boolean, downloadedFile: File? = null, alreadyProcessing: Boolean = false) {
+        if (!alreadyProcessing && !processing.compareAndSet(false, true)) return
+        setProcessingScreenState(true)
         startButton.isEnabled = false
         statusText.text = "جاري تجهيز محرك العزل المحلي..."
 
