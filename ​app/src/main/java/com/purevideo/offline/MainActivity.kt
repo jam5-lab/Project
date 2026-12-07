@@ -155,10 +155,12 @@ class MainActivity : AppCompatActivity() {
                 val python = Python.getInstance()
                 val ytDlp = python.getModule("yt_dlp")
                 val options = python.getBuiltins().callAttr("dict")
-                options.put("quiet", true)
-                options.put("no_warnings", true)
-                options.put("skip_download", true)
-                options.put("noplaylist", true)
+                // Chaquopy PyObject.put() sets Python attributes, not dictionary keys.
+                // Use __setitem__ so yt-dlp receives a normal params dictionary.
+                options.callAttr("__setitem__", "quiet", true)
+                options.callAttr("__setitem__", "no_warnings", true)
+                options.callAttr("__setitem__", "skip_download", true)
+                options.callAttr("__setitem__", "noplaylist", true)
                 val extractor = ytDlp.callAttr("YoutubeDL", options)
                 val info = extractor.callAttr("extract_info", video, false)
                 val formats = info.get("formats")?.asList().orEmpty()
