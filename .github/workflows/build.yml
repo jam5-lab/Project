@@ -57,8 +57,8 @@ jobs:
               "app/build.gradle.kts",
               "app/src/main/AndroidManifest.xml",
               "app/src/main/java/com/purevideo/offline/MainActivity.kt",
-              "app/src/main/java/com/purevideo/offline/NativeEngine.kt",
-              "app/src/main/cpp/CMakeLists.txt",
+              "app/src/main/java/com/purevideo/offline/mdx/MdxEngine.kt",
+              "app/src/main/java/com/purevideo/offline/mdx/MdxSeparator.kt",
           ]
           for path in required:
               if not os.path.isfile(path):
@@ -70,17 +70,6 @@ jobs:
         uses: android-actions/setup-android@v3
         with:
           packages: platform-tools
-
-      - name: Install native build tools
-        run: sdkmanager "ndk;27.2.12479018" "cmake;3.22.1"
-
-      - name: Fetch native Demucs engine
-        run: |
-          git clone --depth 1 --recurse-submodules https://github.com/jPaauwe/demucs-android.git app/src/main/cpp/demucs-engine
-          git -C app/src/main/cpp/demucs-engine fetch --depth 1 origin f4bc42b6c209beea2aa4a04d37c75cd06b0c90d2
-          git -C app/src/main/cpp/demucs-engine checkout FETCH_HEAD
-          git -C app/src/main/cpp/demucs-engine submodule update --init --recursive
-          test -f app/src/main/cpp/demucs-engine/third_party/eigen/Eigen/Dense
 
       - name: Confirm MDX-Net CPU integration sources
         run: |
