@@ -99,6 +99,8 @@ dependencies {
     // On-device yt-dlp runtime and compatibility aliases for the existing Kotlin call sites.
     implementation("dev.ffmpegkit-maintained:yt-dlp-android:2.0.2")
     implementation("dev.ffmpegkit-maintained:yt-dlp-android-compat:2.0.2")
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.31.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
     testImplementation("junit:junit:4.13.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
