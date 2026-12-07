@@ -36,6 +36,7 @@ jobs:
           New-Item -ItemType Directory -Force -Path package | Out-Null
           Copy-Item dist/PureVideo.exe package/
           Copy-Item desktop/windows/README_AR.txt package/
+          Invoke-WebRequest -Uri "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe" -OutFile "package/yt-dlp.exe"
           Compress-Archive -Path package/* -DestinationPath PureVideo-Windows.zip -Force
 
       - name: Upload Windows package
@@ -49,12 +50,12 @@ jobs:
       - name: Publish separate Windows release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: windows-v1.0.0
-          name: PureVideo Windows v1.0.0
+          tag_name: windows-v1.0.1
+          name: PureVideo Windows v1.0.1
           body: |
             نسخة Windows مستقلة عن تطبيق Android.
             تتطلب Python وDemucs وFFmpeg مثبتة محليًا؛ لا ترفع الملفات إلى أي خادم.
-            المعالجة المحلية للملفات فقط في هذا الإصدار.
+            يدعم الملفات المحلية والروابط العامة المدعومة بواسطة yt-dlp. لا يدعم تجاوز DRM أو تسجيل الدخول.
           files: PureVideo-Windows.zip
           make_latest: false
           overwrite_files: true
