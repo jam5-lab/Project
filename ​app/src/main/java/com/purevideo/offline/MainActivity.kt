@@ -476,7 +476,7 @@ class MainActivity : AppCompatActivity() {
                     .getMemoryInfo(memoryInfo)
                 val inferenceThreads = if (
                     memoryInfo.totalMem >= 5L * 1024 * 1024 * 1024 &&
-                    memoryInfo.availMem >= 1.8L * 1024 * 1024 * 1024 &&
+                    memoryInfo.availMem >= 1800L * 1024 * 1024 &&
                     !memoryInfo.lowMemory
                 ) 2 else 1
                 showStatus("العزل يعمل على مقاطع متزامنة: $inferenceThreads مع الحفاظ على جودة النموذج...")
