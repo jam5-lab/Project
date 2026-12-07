@@ -7,7 +7,9 @@ import subprocess
 import tempfile
 import threading
 import time
+import sys
 from pathlib import Path
+from urllib.parse import urlparse
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
@@ -58,6 +60,20 @@ def locate_python() -> str | None:
     return None
 
 
+def locate_ytdlp() -> str | None:
+    candidates = []
+    for base in (Path(sys.executable).resolve().parent, Path(sys.argv[0]).resolve().parent,
+                 Path(__file__).resolve().parent):
+        candidates.append(base / "yt-dlp.exe")
+    found = shutil.which("yt-dlp.exe") or shutil.which("yt-dlp")
+    if found:
+        candidates.append(Path(found))
+    for candidate in candidates:
+        if candidate.is_file():
+            return str(candidate)
+    return None
+
+
 def locate_binary(name: str) -> str | None:
     found = shutil.which(name)
     if found:
@@ -92,6 +108,8 @@ class PureVideoApp:
         self.python = locate_python()
         self.ffmpeg = locate_binary("ffmpeg")
         self.ffprobe = locate_binary("ffprobe")
+        self.ytdlp = locate_ytdlp()
+        self.url = tk.StringVar()
         self.model = "htdemucs_6s"
 
         self._build_ui()
@@ -115,6 +133,17 @@ class PureVideoApp:
                  font=("Segoe UI", 24, "bold")).pack(anchor="w")
         tk.Label(titlebox, text="نسخة Windows — معالجة محلية على الجهاز",
                  fg=MUTED, bg=BG, font=("Segoe UI", 10)).pack(anchor="w")
+
+        link_card = tk.Frame(self.root, bg=PANEL, padx=20, pady=14)
+        link_card.pack(fill="x", padx=28, pady=(4, 8))
+        tk.Label(link_card, text="رابط فيديو عام", fg=TEXT, bg=PANEL,
+                 font=("Segoe UI", 11, "bold")).pack(anchor="w")
+        tk.Label(link_card, text="الصقي رابطًا عامًا تدعمه yt-dlp. لا يدعم DRM أو المحتوى الذي يتطلب تسجيل دخول.",
+                 fg=MUTED, bg=PANEL, font=("Segoe UI", 9), wraplength=680,
+                 justify="left").pack(anchor="w", pady=(3, 8))
+        tk.Entry(link_card, textvariable=self.url, bg="#252849", fg=TEXT,
+                 insertbackground=TEXT, relief="flat", font=("Segoe UI", 10))\\
+            .pack(fill="x", ipady=9)
 
         card = tk.Frame(self.root, bg=PANEL, padx=20, pady=18)
         card.pack(fill="x", padx=28, pady=10)
@@ -199,6 +228,7 @@ class PureVideoApp:
             self._log("Python: " + self.python)
             self._log("FFmpeg: " + self.ffmpeg)
             self._log("Demucs جاهز. سيُستخدم CPU وملف واحد في كل مرة.")
+            self._log("yt-dlp: " + (self.ytdlp if self.ytdlp else "غير موجود؛ ميزة الروابط غير متاحة."))
             self._log("النموذج الافتراضي: htdemucs_6s، مع الرجوع إلى htdemucs إذا لم يكن مدعومًا.")
 
     def _choose_file(self):
@@ -222,10 +252,19 @@ class PureVideoApp:
             messagebox.showerror("الأدوات غير مكتملة",
                                  "تأكدي من وجود Python وDemucs وFFmpeg وFFprobe على الجهاز.")
             return
-        source = Path(self.source.get())
+        url = self.url.get().strip()
+        source = Path(self.source.get()) if self.source.get().strip() else None
         out_dir = Path(self.output_dir.get())
-        if not source.is_file():
-            messagebox.showwarning("اختيار الملف", "اختاري ملف فيديو أو صوت أولًا.")
+        if url:
+            parsed = urlparse(url)
+            if parsed.scheme not in ("http", "https") or not parsed.netloc:
+                messagebox.showwarning("الرابط غير صالح", "أدخلي رابطًا يبدأ بـ http:// أو https://")
+                return
+            if not self.ytdlp:
+                messagebox.showerror("أداة الروابط غير موجودة", "لم يتم العثور على yt-dlp.exe بجانب التطبيق.")
+                return
+        elif source is None or not source.is_file():
+            messagebox.showwarning("اختيار الملف", "اختاري ملفًا من الجهاز أو الصقي رابطًا عامًا.")
             return
         if not out_dir.is_dir():
             messagebox.showwarning("مجلد الحفظ", "اختاري مجلد حفظ موجودًا.")
@@ -235,7 +274,7 @@ class PureVideoApp:
         self.cancel_button.configure(state="normal")
         self.progress.start(12)
         self.status.set("بدأ تجهيز الملف...")
-        self.worker = threading.Thread(target=self._process, args=(source, out_dir), daemon=True)
+        self.worker = threading.Thread(target=self._process, args=(source, out_dir, url or None), daemon=True)
         self.worker.start()
 
     def _cancel(self):
@@ -266,10 +305,29 @@ class PureVideoApp:
         if code != 0:
             raise RuntimeError(f"فشل {stage} (رمز الخروج {code}). راجعي سجل التنفيذ.")
     
-    def _process(self, source: Path, out_dir: Path):
+    def _process(self, source: Path | None, out_dir: Path, url: str | None = None):
         started = time.perf_counter()
         work = Path(tempfile.mkdtemp(prefix="PureVideo_work_"))
         try:
+            if url:
+                download_dir = work / "download"
+                download_dir.mkdir(parents=True, exist_ok=True)
+                self.events.put(("status", "جارٍ جلب الفيديو من الرابط العام..."))
+                self._run_stream(
+                    [self.ytdlp, "--no-playlist", "--newline", "--progress", "--no-warnings",
+                     "-f", "bv*+ba/b", "--merge-output-format", "mp4",
+                     "--ffmpeg-location", self.ffmpeg,
+                     "-o", str(download_dir / "%(title).180B.%(ext)s"), url],
+                    "تنزيل الفيديو من الرابط"
+                )
+                candidates = [p for p in download_dir.iterdir() if p.is_file()
+                              and p.suffix.lower() in {".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4a", ".mp3", ".wav"}]
+                if not candidates:
+                    raise RuntimeError("لم يعثر yt-dlp على ملف فيديو بعد التنزيل. قد يكون الرابط غير مدعوم أو يتطلب تسجيل دخول.")
+                source = max(candidates, key=lambda p: p.stat().st_mtime)
+                self.events.put(("log", "تم تنزيل: " + source.name))
+            if source is None or not source.is_file():
+                raise RuntimeError("لم يتم العثور على ملف صالح للمعالجة.")
             self.events.put(("status", "جارٍ فحص الملف وتجهيز نموذج العزل..."))
             probe = subprocess.run(
                 [self.ffprobe, "-v", "error", "-select_streams", "v:0",
