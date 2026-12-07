@@ -153,11 +153,13 @@ jobs:
                           item.decode("ascii")
                       )
               names = archive.namelist()
-              if "lib/arm64-v8a/libsdengine_jni.so" not in names:
-                  raise SystemExit("Missing native Demucs engine")
-              if "assets/htdemucs_6s.safetensors" not in names:
-                  raise SystemExit("Missing bundled Demucs model")
-          print("Verified FFmpegKit runtime classes, Demucs JNI library, and model asset.")
+              if not any(name.startswith("lib/arm64-v8a/") and "onnxruntime" in name for name in names):
+                  raise SystemExit("Missing ONNX Runtime arm64 native library")
+              if b"com/purevideo/offline/mdx/MdxEngine" not in dex:
+                  raise SystemExit("Missing MDX-Net 3_9662 engine classes")
+              if b"ai/onnxruntime/OrtEnvironment" not in dex:
+                  raise SystemExit("Missing ONNX Runtime classes")
+          print("Verified FFmpegKit, ONNX Runtime CPU libraries, and MDX-Net 3_9662 classes.")
           PY
 
       - name: Upload APK
