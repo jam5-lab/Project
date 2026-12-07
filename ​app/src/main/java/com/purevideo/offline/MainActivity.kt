@@ -519,7 +519,7 @@ class MainActivity : AppCompatActivity() {
             showStatus("بدأ تنزيل التحديث عبر Android. تابعي نسبة التنزيل من إشعار PureVideo.")
         } catch (error: Exception) {
             updateButton.isEnabled = true
-            showStatus("تعذر بدء تنزيل التحديث: \${error.message ?: "حاولي مرة أخرى"}")
+            showStatus("تعذر بدء تنزيل التحديث: ${error.message ?: "حاولي مرة أخرى"}")
         }
     }
 
@@ -595,7 +595,7 @@ class MainActivity : AppCompatActivity() {
             showStatus("اكتمل التنزيل والتحقق من الملف والتوقيع. أكملي التثبيت من نافذة Android.")
         } catch (error: Exception) {
             clearUpdateDownload()
-            showStatus("لم يُفتح التثبيت: \${error.message ?: "ملف التحديث غير صالح"}")
+            showStatus("لم يُفتح التثبيت: ${error.message ?: "ملف التحديث غير صالح"}")
         }
     }
 
