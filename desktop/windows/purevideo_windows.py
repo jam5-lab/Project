@@ -43,6 +43,14 @@ def candidate_python_paths() -> list[str]:
     return unique
 
 
+def python_utf8_env() -> dict[str, str]:
+    """Force UTF-8 in child Python processes, including Demucs console output."""
+    env = os.environ.copy()
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8:replace"
+    return env
+
+
 def locate_python() -> str | None:
     for candidate in candidate_python_paths():
         try:
@@ -291,6 +299,7 @@ class PureVideoApp:
         self.process = subprocess.Popen(
             command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             text=True, encoding="utf-8", errors="replace", bufsize=1,
+            env=python_utf8_env(),
             creationflags=creationflags
         )
         assert self.process.stdout is not None
@@ -339,8 +348,8 @@ class PureVideoApp:
             is_video = bool(probe.stdout.strip())
 
             model_check = subprocess.run(
-                [self.python, "-m", "demucs", "--list-models"],
-                capture_output=True, text=True, encoding="utf-8", errors="replace",
+                [self.python, "-X", "utf8", "-m", "demucs", "--list-models"],
+                env=python_utf8_env(), capture_output=True, text=True, encoding="utf-8", errors="replace",
                 timeout=60, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)
             )
             available_models = model_check.stdout + model_check.stderr
@@ -350,7 +359,7 @@ class PureVideoApp:
 
             stem_root = work / "stems"
             self._run_stream(
-                [self.python, "-m", "demucs", "-n", model, "--device", "cpu",
+                [self.python, "-X", "utf8", "-m", "demucs", "-n", model, "--device", "cpu",
                  "--jobs", "1", "-o", str(stem_root), str(source)],
                 "Demucs"
             )
