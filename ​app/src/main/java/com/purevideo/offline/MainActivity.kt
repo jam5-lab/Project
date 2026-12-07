@@ -7,6 +7,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.net.Uri
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
@@ -407,7 +409,6 @@ class MainActivity : AppCompatActivity() {
 
     private fun processLocally(sourceUri: Uri?, audioOnly: Boolean, downloadedFile: File? = null, alreadyProcessing: Boolean = false) {
         if (!alreadyProcessing && !processing.compareAndSet(false, true)) return
-        setProcessingScreenState(true)
         startButton.isEnabled = false
         statusText.text = "جاري تجهيز محرك العزل المحلي..."
 
