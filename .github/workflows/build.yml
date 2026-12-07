@@ -77,6 +77,9 @@ jobs:
       - name: Fetch native Demucs engine
         run: |
           git clone --depth 1 --recurse-submodules https://github.com/jPaauwe/demucs-android.git app/src/main/cpp/demucs-engine
+          git -C app/src/main/cpp/demucs-engine fetch --depth 1 origin f4bc42b6c209beea2aa4a04d37c75cd06b0c90d2
+          git -C app/src/main/cpp/demucs-engine checkout FETCH_HEAD
+          git -C app/src/main/cpp/demucs-engine submodule update --init --recursive
           test -f app/src/main/cpp/demucs-engine/third_party/eigen/Eigen/Dense
 
       - name: Bundle offline Demucs weights

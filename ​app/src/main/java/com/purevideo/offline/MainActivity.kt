@@ -286,9 +286,15 @@ class MainActivity : AppCompatActivity() {
                     throw IOException("تعذر استخراج الصوت من الملف")
                 }
 
-                showStatus("جاري تحميل نموذج Demucs على الجوال...")
-                NativeEngine.loadModel(model.absolutePath)
-                engineReady = true
+                // Load Demucs once per app process; reuse the resident model for later videos.
+                // Processing remains single-file through the single-thread worker.
+                if (!engineReady) {
+                    showStatus("جاري تحميل نموذج Demucs على الجوال...")
+                    NativeEngine.loadModel(model.absolutePath)
+                    engineReady = true
+                } else {
+                    showStatus("محرك العزل جاهز؛ تتم إعادة استخدام النموذج المحمّل...")
+                }
                 val prepared = File(workDir, "prepared.f32")
                 NativeEngine.prepareInput(raw.absolutePath, 44100, 2, prepared.absolutePath) { fraction, stage ->
                     showStatus("تجهيز الصوت: ${(fraction * 100).toInt()}%")
