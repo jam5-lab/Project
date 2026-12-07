@@ -47,14 +47,14 @@ object NativeEngine {
         selected: Set<String> = setOf("vocals", "other"),
         threads: Int = 1,
         computeThreads: Int = 0,
-        gpu: Boolean = true,
+        gpu: Boolean = false,
         listener: ProgressListener? = null
     ): DoubleArray {
         val write = BooleanArray(SOURCES.size) { SOURCES[it] in selected }
         return nativeSeparate(prepared, outDir, write, threads, computeThreads, gpu, listener)
     }
 
-    fun computeInfo(gpu: Boolean = true, computeThreads: Int = 0): String =
+    fun computeInfo(gpu: Boolean = false, computeThreads: Int = 0): String =
         nativeComputeInfo(computeThreads, gpu)
 
     fun cancel() = nativeCancel()
