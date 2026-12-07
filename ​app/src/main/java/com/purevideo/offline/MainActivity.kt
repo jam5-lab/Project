@@ -914,7 +914,6 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        if (engineReady) NativeEngine.cancel()
         worker.shutdown()
         super.onDestroy()
     }
