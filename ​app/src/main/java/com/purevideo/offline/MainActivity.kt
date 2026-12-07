@@ -38,6 +38,10 @@ import java.net.URL
 import java.io.IOException
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.security.MessageDigest
+import java.util.Locale
+import kotlin.math.ceil
+import kotlin.math.min
 
 class MainActivity : AppCompatActivity() {
     private var selectedUri: Uri? = null
@@ -226,60 +230,44 @@ class MainActivity : AppCompatActivity() {
             statusText.text = "افحصي هذا الرابط أولاً لاستخراج دقاته المتاحة."
             return
         }
-        if (!processing.compareAndSet(false, true)) return
-
         val selectedFormatId = selectedFormatIds.getOrNull(qualitySpinner.selectedItemPosition)
             ?: selectedFormatIds.first()
+        val remoteCacheKey = cacheKey("$video|$selectedFormatId")
+        if (hasProcessedRemoteOutput(remoteCacheKey)) return
+        if (!processing.compareAndSet(false, true)) return
+
         linkProcessButton.isEnabled = false
         inspectButton.isEnabled = false
         startButton.isEnabled = false
-        statusText.text = "جارٍ تنزيل الفيديو بالجودة المختارة إلى الهاتف..."
+        statusText.text = "جارٍ تنزيل الفيديو إلى الهاتف..."
 
         worker.execute {
             var handedOffToLocalProcessing = false
-            var downloadDir: File? = null
             try {
                 initializeDownloader()
-                downloadDir = File(cacheDir, "purevideo_download").apply {
-                    deleteRecursively()
-                    mkdirs()
-                }
-
-                // Download the exact format selected by the user, including its container
-                // and codec. If it has no audio, the audio stream is fetched separately.
-                val videoSelector = selectedFormatId
+                val downloadDir = File(cacheDir, "purevideo_download_$remoteCacheKey").apply { mkdirs() }
                 val videoFile = downloadYtDlpTrack(
                     url = video,
-                    selector = videoSelector,
+                    selector = selectedFormatId,
                     directory = downloadDir,
                     outputPrefix = "video",
                     progressLabel = "تنزيل الفيديو"
                 )
-
                 val readyFile = if (hasMediaTrack(videoFile, "audio/")) {
-                    showStatus("الفيديو يحتوي على الصوت بالفعل. جارٍ تجهيز الملف...")
+                    showStatus("اكتمل تنزيل الفيديو. جارٍ تجهيز العزل المحلي...")
                     videoFile
                 } else {
                     showStatus("الفيديو بلا مسار صوت. جارٍ تنزيل الصوت منفصلًا...")
-                    val audioFile = try {
-                        downloadYtDlpTrack(
-                            url = video,
-                            selector = "bestaudio[ext=m4a]/bestaudio",
-                            directory = downloadDir,
-                            outputPrefix = "audio",
-                            progressLabel = "تنزيل الصوت"
-                        )
-                    } catch (error: Exception) {
-                        throw IOException(
-                            "تعذر تنزيل مسار الصوت؛ أوقفت العملية حتى لا يُحفظ فيديو صامت. ${error.message}",
-                            error
-                        )
-                    }
-
+                    val audioFile = downloadYtDlpTrack(
+                        url = video,
+                        selector = "bestaudio[ext=m4a]/bestaudio",
+                        directory = downloadDir,
+                        outputPrefix = "audio",
+                        progressLabel = "تنزيل الصوت"
+                    )
                     if (!hasMediaTrack(audioFile, "audio/")) {
                         throw IOException("لم يتضمن الملف الصوتي الذي نُزّل مسارًا صوتيًا صالحًا.")
                     }
-
                     val merged = File(downloadDir, "merged.mp4")
                     mergeDownloadedStreams(videoFile, audioFile, merged)
                     if (!hasMediaTrack(merged, "video/") || !hasMediaTrack(merged, "audio/")) {
@@ -287,19 +275,25 @@ class MainActivity : AppCompatActivity() {
                     }
                     merged
                 }
-
                 if (!hasMediaTrack(readyFile, "video/") || !hasMediaTrack(readyFile, "audio/")) {
                     throw IOException("الملف الذي تم تنزيله لا يحتوي مساري فيديو وصوت معًا.")
                 }
-
-                showStatus("اكتمل التنزيل وتجهيز المسارين. سيبدأ العزل محليًا على الهاتف...")
+                showStatus("اكتمل التنزيل. سيبدأ العزل المحلي على دفعات قابلة للاستئناف...")
                 runOnUiThread {
-                    processLocally(null, false, readyFile, alreadyProcessing = true)
+                    processLocally(
+                        sourceUri = null,
+                        audioOnly = false,
+                        downloadedFile = readyFile,
+                        alreadyProcessing = true,
+                        remoteCacheKey = remoteCacheKey
+                    )
                 }
                 handedOffToLocalProcessing = true
             } catch (error: Exception) {
-                downloadDir?.deleteRecursively()
-                finish("تعذر تنزيل الرابط على الهاتف: ${error.message ?: "خطأ غير معروف"}")
+                finish(
+                    "تعذر تنزيل الرابط على الهاتف: ${error.message ?: "خطأ غير معروف"}. " +
+                        "احتُفظ بالتنزيل الجزئي؛ أعيدي المحاولة لاستكماله إذا ظل المصدر يتيحه."
+                )
             } finally {
                 if (!handedOffToLocalProcessing) {
                     runOnUiThread {
@@ -323,32 +317,63 @@ class MainActivity : AppCompatActivity() {
         outputPrefix: String,
         progressLabel: String
     ): File {
-        val template = File(directory, "$outputPrefix.%(ext)s").absolutePath
+        directory.mkdirs()
+        val expectedMime = if (outputPrefix == "video") "video/" else "audio/"
+        val existing = directory.listFiles()
+            ?.filter {
+                it.isFile && it.name.startsWith("$outputPrefix.") &&
+                    it.length() > 0L && !it.name.endsWith(".part") &&
+                    !it.name.endsWith(".ytdl")
+            }
+            ?.maxByOrNull { it.length() }
+        if (existing != null && hasMediaTrack(existing, expectedMime)) {
+            showStatus("$progressLabel: استُخدم الملف المكتمل المحفوظ مسبقًا.")
+            return existing
+        }
+
         val request = YoutubeDLRequest(url).apply {
-            setOutputTemplate(template)
+            setOutputTemplate(File(directory, "$outputPrefix.%(ext)s").absolutePath)
             addOption("--no-playlist")
             addOption("--no-mtime")
             addOption("--no-warnings")
-            addOption("--retries", "3")
-            addOption("--fragment-retries", "3")
-            addOption("--file-access-retries", "2")
-            addOption("--socket-timeout", "30")
-            addOption("--concurrent-fragments", "1")
+            addOption("--continue")
+            addOption("--retries", "5")
+            addOption("--fragment-retries", "8")
+            addOption("--file-access-retries", "3")
+            addOption("--extractor-retries", "3")
+            addOption("--socket-timeout", "60")
+            addOption("--concurrent-fragments", "3")
             addOption("-f", selector)
         }
 
         val log = StringBuilder()
-        val response = YoutubeDL.execute(request) { progress, eta, line ->
-            synchronized(log) {
-                log.append(line).append('\n')
-                if (log.length > 6000) log.delete(0, log.length - 6000)
+        var succeeded = false
+        var lastExitCode = -1
+        for (attempt in 0..1) {
+            val response = YoutubeDL.execute(request) { progress, eta, line ->
+                synchronized(log) {
+                    log.append(line).append('\n')
+                    if (log.length > 8000) log.delete(0, log.length - 8000)
+                }
+                showStatus("$progressLabel: ${progress.toInt()}% — ${line.take(100)}")
             }
-            showStatus("$progressLabel: ${progress.toInt()}% — ${line.take(100)}")
+            lastExitCode = response.exitCode
+            if (lastExitCode == 0) {
+                succeeded = true
+                break
+            }
+            val details = synchronized(log) { log.toString().takeLast(2500) }
+            val isForbidden = Regex("(?i)(HTTP Error 403|\\b403\\b|Forbidden)").containsMatchIn(details)
+            if (attempt == 0 && isForbidden) {
+                showStatus("$progressLabel: ظهر رفض 403؛ جارٍ إعادة استخراج رابط يوتيوب والمحاولة مرة واحدة...")
+                Thread.sleep(1500)
+            } else {
+                break
+            }
         }
-
-        if (response.exitCode != 0) {
-            val details = synchronized(log) { log.toString().takeLast(1200) }
-            throw IOException("فشل yt-dlp في $progressLabel. $details")
+        if (!succeeded) {
+            val details = synchronized(log) { log.toString().takeLast(1800) }
+            throw IOException("فشل yt-dlp في $progressLabel (رمز $lastExitCode). $details")
         }
 
         return directory.listFiles()
@@ -408,29 +433,41 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun processLocally(sourceUri: Uri?, audioOnly: Boolean, downloadedFile: File? = null, alreadyProcessing: Boolean = false) {
+    private fun processLocally(
+        sourceUri: Uri?,
+        audioOnly: Boolean,
+        downloadedFile: File? = null,
+        alreadyProcessing: Boolean = false,
+        remoteCacheKey: String? = null
+    ) {
         if (!alreadyProcessing && !processing.compareAndSet(false, true)) return
         startButton.isEnabled = false
         statusText.text = "جاري تجهيز محرك العزل المحلي..."
 
         worker.execute {
-            val workDir = File(cacheDir, "purevideo_work").apply {
-                deleteRecursively()
-                mkdirs()
-            }
+            val workKey = remoteCacheKey ?: ("local_" + java.lang.System.nanoTime().toString())
+            val workDir = File(cacheDir, "purevideo_work_$workKey").apply { mkdirs() }
+            var completed = false
             try {
-                val input = File(workDir, "input.media")
-                if (downloadedFile != null) {
-                    downloadedFile.inputStream().use { stream ->
-                        input.outputStream().use { stream.copyTo(it) }
+                val input = if (downloadedFile != null) {
+                    if (!downloadedFile.isFile || downloadedFile.length() == 0L) {
+                        throw IOException("ملف التنزيل غير موجود أو فارغ.")
                     }
+                    downloadedFile
                 } else {
+                    val localInput = File(workDir, "input.media")
                     val uri = sourceUri ?: throw IOException("لم يتم تحديد ملف مصدر")
                     contentResolver.openInputStream(uri)?.use { stream ->
-                        input.outputStream().use { stream.copyTo(it) }
+                        localInput.outputStream().use { target -> stream.copyTo(target) }
                     } ?: throw IOException("تعذر فتح الملف المختار")
+                    localInput
                 }
                 if (input.length() == 0L) throw IOException("الملف فارغ أو غير قابل للقراءة")
+
+                val durationSeconds = mediaDurationSeconds(input)
+                if (durationSeconds <= 0.0) {
+                    throw IOException("تعذر قراءة مدة الملف؛ لا يمكن تقسيمه إلى مقاطع آمنة.")
+                }
 
                 val model = File(filesDir, MODEL_FILE)
                 if (!model.exists() || model.length() < MIN_MODEL_BYTES) {
@@ -440,97 +477,164 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 if (model.length() < MIN_MODEL_BYTES) throw IOException("ملف نموذج العزل غير مكتمل")
-
-                val raw = File(workDir, "decoded.f32")
-                runFfmpeg(
-                    "-hide_banner -nostdin -loglevel error -y -threads 1 " +
-                        "-i ${quote(input.absolutePath)} -vn -ac 2 -ar 44100 " +
-                        "-f f32le -acodec pcm_f32le ${quote(raw.absolutePath)}"
-                )
-                if (!raw.exists() || raw.length() < 4096L) {
-                    throw IOException("تعذر استخراج الصوت من الملف")
-                }
-
-                // Load Demucs once per app process; reuse the resident model for later videos.
-                // Processing remains single-file through the single-thread worker.
                 if (!engineReady) {
                     showStatus("جاري تحميل نموذج Demucs على الجوال...")
                     NativeEngine.loadModel(model.absolutePath)
                     engineReady = true
+                }
+
+                val partsDir = File(workDir, "audio_parts").apply { mkdirs() }
+                val concatList = File(workDir, "audio_concat.txt")
+                concatList.delete()
+                val chunkCount = ceil(durationSeconds / CHUNK_SECONDS.toDouble()).toInt().coerceAtLeast(1)
+
+                for (chunkIndex in 0 until chunkCount) {
+                    val partFile = File(partsDir, String.format(Locale.US, "audio_%04d.flac", chunkIndex))
+                    if (partFile.isFile && partFile.length() > 1024L) {
+                        appendConcatEntry(concatList, partFile)
+                        showStatus("استعادة التقدم: تم تجاوز المقطع المكتمل ${chunkIndex + 1} من $chunkCount.")
+                        continue
+                    }
+
+                    val coreStart = chunkIndex * CHUNK_SECONDS.toDouble()
+                    val coreDuration = min(CHUNK_SECONDS.toDouble(), durationSeconds - coreStart)
+                    val chunkStart = (coreStart - CHUNK_OVERLAP_SECONDS).coerceAtLeast(0.0)
+                    val chunkEnd = min(durationSeconds, coreStart + coreDuration + CHUNK_OVERLAP_SECONDS)
+                    val extractedDuration = chunkEnd - chunkStart
+                    val trimOffset = coreStart - chunkStart
+                    val segmentDir = File(
+                        workDir, String.format(Locale.US, "segment_%04d", chunkIndex)
+                    ).apply {
+                        deleteRecursively()
+                        mkdirs()
+                    }
+                    val raw = File(segmentDir, "decoded.f32")
+                    val prepared = File(segmentDir, "prepared.f32")
+                    val stems = File(segmentDir, "stems").apply { mkdirs() }
+
+                    showStatus("تجهيز المقطع ${chunkIndex + 1} من $chunkCount — قراءة الصوت...")
+                    runFfmpeg(
+                        "-hide_banner -nostdin -loglevel error -y -threads 0 " +
+                            "-ss ${formatSeconds(chunkStart)} -i ${quote(input.absolutePath)} " +
+                            "-t ${formatSeconds(extractedDuration)} -vn -ac 2 -ar 44100 " +
+                            "-f f32le -acodec pcm_f32le ${quote(raw.absolutePath)}"
+                    )
+                    if (!raw.exists() || raw.length() < 4096L) {
+                        throw IOException("تعذر استخراج الصوت من المقطع ${chunkIndex + 1}.")
+                    }
+
+                    NativeEngine.prepareInput(raw.absolutePath, 44100, 2, prepared.absolutePath) { fraction, stage ->
+                        val overall = ((chunkIndex + fraction.coerceIn(0f, 1f)) / chunkCount * 100).toInt()
+                        showStatus("تجهيز الصوت: $overall% — المقطع ${chunkIndex + 1} من $chunkCount")
+                        true
+                    }
+
+                    val memoryInfo = android.app.ActivityManager.MemoryInfo()
+                    (getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager)
+                        .getMemoryInfo(memoryInfo)
+                    val safeAvailable = (memoryInfo.availMem - 512L * 1024L * 1024L).coerceAtLeast(0L)
+                    val memoryBasedThreads = (
+                        safeAvailable / (650L * 1024L * 1024L)
+                    ).toInt().coerceIn(1, 3)
+                    val inferenceThreads = if (memoryInfo.lowMemory) 1 else memoryBasedThreads
+
+                    NativeEngine.separate(
+                        prepared.absolutePath,
+                        stems.absolutePath,
+                        selected = setOf("vocals", "other"),
+                        threads = inferenceThreads,
+                        computeThreads = 0,
+                        gpu = true
+                    ) { fraction, stage ->
+                        val overall = ((chunkIndex + fraction.coerceIn(0f, 1f)) / chunkCount * 100).toInt()
+                        showStatus(
+                            "عزل الموسيقى: $overall% — المقطع ${chunkIndex + 1} من $chunkCount " +
+                                "($inferenceThreads مسارات متزامنة)"
+                        )
+                        true
+                    }
+
+                    val vocals = File(stems, "vocals.wav")
+                    val ambience = File(stems, "other.wav")
+                    if (!vocals.isFile || vocals.length() == 0L) {
+                        throw IOException("لم ينتج محرك العزل مسار الصوت البشري في المقطع ${chunkIndex + 1}.")
+                    }
+                    val temporaryPart = File(
+                        partsDir, "audio_${String.format(Locale.US, "%04d", chunkIndex)}.tmp"
+                    )
+                    temporaryPart.delete()
+                    val trim = formatSeconds(trimOffset)
+                    val coreLength = formatSeconds(coreDuration)
+                    val hasAmbience = ambience.isFile && ambience.length() > 0L
+                    val mixFilter = if (hasAmbience) {
+                        "[0:a]volume=1.0[v];[1:a]volume=0.12[o];" +
+                            "[v][o]amix=inputs=2:duration=first:dropout_transition=0[a]"
+                    } else {
+                        "[0:a]anull[a]"
+                    }
+                    val mixInputs = if (hasAmbience) {
+                        "-ss $trim -i ${quote(vocals.absolutePath)} " +
+                            "-ss $trim -i ${quote(ambience.absolutePath)} "
+                    } else {
+                        "-ss $trim -i ${quote(vocals.absolutePath)} "
+                    }
+                    runFfmpeg(
+                        "-hide_banner -nostdin -loglevel error -y $mixInputs " +
+                            "-t $coreLength -filter_complex ${quote(mixFilter)} -map [a] " +
+                            "-c:a flac -compression_level 5 -f flac ${quote(temporaryPart.absolutePath)}"
+                    )
+                    if (!temporaryPart.isFile || temporaryPart.length() <= 1024L) {
+                        throw IOException("تعذر حفظ المقطع الصوتي المعزول ${chunkIndex + 1}.")
+                    }
+                    if (partFile.exists()) partFile.delete()
+                    if (!temporaryPart.renameTo(partFile)) {
+                        throw IOException("تعذر تثبيت المقطع المعزول ${chunkIndex + 1} للاستئناف.")
+                    }
+                    appendConcatEntry(concatList, partFile)
+                    segmentDir.deleteRecursively()
+                }
+
+                if (!concatList.isFile || concatList.length() == 0L) {
+                    throw IOException("لم تُنشأ مقاطع صوتية صالحة للدمج.")
+                }
+                val output = File(workDir, if (audioOnly) "PureVideo.mp3" else "PureVideo.mp4")
+                showStatus("اكتملت المقاطع. جارٍ دمج الصوت النهائي وحفظ الملف...")
+                if (audioOnly) {
+                    runFfmpeg(
+                        "-hide_banner -nostdin -loglevel error -y " +
+                            "-f concat -safe 0 -i ${quote(concatList.absolutePath)} " +
+                            "-map 0:a:0 -vn -c:a libmp3lame -b:a 192k ${quote(output.absolutePath)}"
+                    )
                 } else {
-                    showStatus("محرك العزل جاهز؛ تتم إعادة استخدام النموذج المحمّل...")
+                    runFfmpeg(
+                        "-hide_banner -nostdin -loglevel error -y -i ${quote(input.absolutePath)} " +
+                            "-f concat -safe 0 -i ${quote(concatList.absolutePath)} " +
+                            "-map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -b:a 192k " +
+                            "-shortest -movflags +faststart ${quote(output.absolutePath)}"
+                    )
                 }
-                val prepared = File(workDir, "prepared.f32")
-                NativeEngine.prepareInput(raw.absolutePath, 44100, 2, prepared.absolutePath) { fraction, stage ->
-                    showStatus("تجهيز الصوت: ${(fraction * 100).toInt()}%")
-                    true
-                }
-
-                val stems = File(workDir, "stems").apply { mkdirs() }
-                showStatus("جاري عزل الموسيقى محليًا. قد تستغرق العملية وقتًا...")
-                // Keep one video in flight. The native engine shares work across all CPU
-                // cores; two concurrent 7.8-second segments can improve throughput when
-                // enough RAM is available (about 0.6 GB per segment).
-                val memoryInfo = android.app.ActivityManager.MemoryInfo()
-                (getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager)
-                    .getMemoryInfo(memoryInfo)
-                val inferenceThreads = if (
-                    memoryInfo.totalMem >= 5L * 1024 * 1024 * 1024 &&
-                    memoryInfo.availMem >= 1800L * 1024 * 1024 &&
-                    !memoryInfo.lowMemory
-                ) 2 else 1
-                showStatus("العزل يعمل على مقاطع متزامنة: $inferenceThreads مع الحفاظ على جودة النموذج...")
-                NativeEngine.separate(
-                    prepared.absolutePath,
-                    stems.absolutePath,
-                    selected = setOf("vocals", "other"),
-                    threads = inferenceThreads,
-                    computeThreads = 0,
-                    gpu = true
-                ) { fraction, stage ->
-                    showStatus("عزل الموسيقى: ${(fraction * 100).toInt()}%")
-                    true
-                }
-
-                val vocals = File(stems, "vocals.wav")
-                val ambience = File(stems, "other.wav")
-                if (!vocals.exists() || vocals.length() == 0L) {
-                    throw IOException("لم ينتج محرك العزل مسار الصوت البشري")
-                }
-
-                val mixed = File(workDir, if (audioOnly) "PureVideo.mp3" else "PureVideo.mp4")
-                // Keep input index 0 as the original media, index 1 as vocals,
-                // and index 2 as the low-level residual/ambience stem.
-                val finalInputs = "-i ${quote(input.absolutePath)} " +
-                    "-i ${quote(vocals.absolutePath)} " +
-                    (if (ambience.exists() && ambience.length() > 0L) {
-                        "-i ${quote(ambience.absolutePath)} "
-                    } else "")
-                val finalMap = if (audioOnly) {
-                    "-map [a] -vn -c:a libmp3lame -b:a 192k"
-                } else {
-                    "-map 0:v:0 -map [a] -c:v copy -c:a aac -b:a 192k -shortest -movflags +faststart"
-                }
-                val finalFilter = if (ambience.exists() && ambience.length() > 0L) {
-                    "[1:a]volume=1.0[v];[2:a]volume=0.12[o];[v][o]amix=inputs=2:duration=first:dropout_transition=0[a]"
-                } else "[1:a]anull[a]"
-                val finalCommand = "-hide_banner -nostdin -loglevel error -y -threads 1 " +
-                    finalInputs + "-filter_complex " + quote(finalFilter) + " " +
-                    finalMap + " ${quote(mixed.absolutePath)}"
-                runFfmpeg(finalCommand)
-
-                if (!mixed.exists() || mixed.length() == 0L) {
+                if (!output.exists() || output.length() == 0L) {
                     throw IOException("فشل إنشاء الملف النهائي")
                 }
-                val saved = saveToMediaLibrary(mixed, audioOnly)
-                finish("اكتملت المعالجة دون إنترنت، وحُفظ الملف في مجلد PureVideo.")
+                val saved = saveToMediaLibrary(output, audioOnly)
+                if (remoteCacheKey != null) {
+                    getSharedPreferences(PROCESSED_PREFS, MODE_PRIVATE).edit()
+                        .putString(remoteCacheKey, saved.toString()).apply()
+                }
+                completed = true
+                finish("اكتملت المعالجة وحُفظ الملف في مجلد PureVideo. لم يُحذف الملف الأصلي.")
                 Log.i(TAG, "Saved processed media: $saved")
             } catch (error: Throwable) {
                 Log.e(TAG, "Offline separation failed", error)
-                finish("تعذرت المعالجة: ${error.message ?: "خطأ غير معروف"}. لم يُحذف الملف الأصلي.")
+                finish(
+                    "تعذرت المعالجة: ${error.message ?: "خطأ غير معروف"}. " +
+                        "احتُفظ بالمقاطع المكتملة؛ أعيدي المحاولة لاستكمالها. لم يُحذف الملف الأصلي."
+                )
             } finally {
-                workDir.deleteRecursively()
-                downloadedFile?.parentFile?.deleteRecursively()
+                if (completed) {
+                    workDir.deleteRecursively()
+                    downloadedFile?.parentFile?.deleteRecursively()
+                }
             }
         }
     }
@@ -572,6 +676,61 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun cacheKey(value: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
+        return digest.take(12).joinToString("") { byte ->
+            String.format(Locale.US, "%02x", byte.toInt() and 0xff)
+        }
+    }
+
+    private fun hasProcessedRemoteOutput(key: String): Boolean {
+        val preferences = getSharedPreferences(PROCESSED_PREFS, MODE_PRIVATE)
+        val savedUri = preferences.getString(key, null) ?: return false
+        return try {
+            val descriptor = contentResolver.openFileDescriptor(Uri.parse(savedUri), "r")
+                ?: throw IOException("الملف المحفوظ لم يعد متاحًا")
+            descriptor.close()
+            showStatus("عولج هذا الرابط بهذه الجودة سابقًا؛ الملف موجود في مكتبة الجهاز ولن يُنزّل مجددًا.")
+            true
+        } catch (_: Exception) {
+            preferences.edit().remove(key).apply()
+            false
+        }
+    }
+
+    private fun mediaDurationSeconds(file: File): Double {
+        val extractor = MediaExtractor()
+        return try {
+            extractor.setDataSource(file.absolutePath)
+            var audioDurationUs = 0L
+            var anyDurationUs = 0L
+            for (index in 0 until extractor.trackCount) {
+                val format = extractor.getTrackFormat(index)
+                if (!format.containsKey(MediaFormat.KEY_DURATION)) continue
+                val durationUs = format.getLong(MediaFormat.KEY_DURATION)
+                if (durationUs > anyDurationUs) anyDurationUs = durationUs
+                val mime = format.getString(MediaFormat.KEY_MIME).orEmpty()
+                if (mime.startsWith("audio/", ignoreCase = true) && durationUs > audioDurationUs) {
+                    audioDurationUs = durationUs
+                }
+            }
+            val durationUs = if (audioDurationUs > 0L) audioDurationUs else anyDurationUs
+            durationUs / 1_000_000.0
+        } finally {
+            extractor.release()
+        }
+    }
+
+    private fun formatSeconds(seconds: Double): String =
+        String.format(Locale.US, "%.6f", seconds.coerceAtLeast(0.0))
+
+    private fun appendConcatEntry(listFile: File, mediaFile: File) {
+        val escapedPath = mediaFile.absolutePath
+            .replace("\\", "\\\\")
+            .replace("'", "'\\''")
+        listFile.appendText("file '$escapedPath'\n", Charsets.UTF_8)
+    }
+
     private fun quote(value: String): String =
         "\"${value.replace("\\", "\\\\").replace("\"", "\\\"")}\""
 
@@ -584,6 +743,8 @@ class MainActivity : AppCompatActivity() {
         runOnUiThread {
             if (!isFinishing && !isDestroyed) {
                 startButton.isEnabled = true
+                inspectButton.isEnabled = true
+                linkProcessButton.isEnabled = true
                 statusText.text = message
             }
         }
@@ -798,5 +959,8 @@ class MainActivity : AppCompatActivity() {
         private const val UPDATE_APK_NAME = "PureVideo-update.apk"
         private const val MODEL_FILE = "htdemucs_6s.safetensors"
         private const val MIN_MODEL_BYTES = 50_000_000L
+        private const val PROCESSED_PREFS = "purevideo_processed_links"
+        private const val CHUNK_SECONDS = 300
+        private const val CHUNK_OVERLAP_SECONDS = 15.0
     }
 }

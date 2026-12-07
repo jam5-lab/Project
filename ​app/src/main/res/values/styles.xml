@@ -1,1 +1,15 @@
-<?xml version="1.0" encoding="utf-8"?><resources><style name="Theme.PureVideo" parent="Theme.AppCompat.Light.NoActionBar"><item name="colorPrimary">#16AFA5</item><item name="colorPrimaryDark">#0B1422</item><item name="colorAccent">#39D6C5</item><item name="android:fontFamily">sans</item><item name="android:windowLightStatusBar">false</item><item name="android:statusBarColor">#0B1422</item><item name="android:navigationBarColor">#0B1422</item><item name="android:windowBackground">#0B1422</item></style></resources>
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.PureVideo" parent="Theme.AppCompat.Light.NoActionBar">
+        <item name="colorPrimary">#A56BFF</item>
+        <item name="colorPrimaryDark">#090B1C</item>
+        <item name="colorAccent">#45C9FF</item>
+        <item name="android:colorAccent">#45C9FF</item>
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+        <item name="android:statusBarColor">#090B1C</item>
+        <item name="android:navigationBarColor">#090B1C</item>
+        <item name="android:windowBackground">#090B1C</item>
+    </style>
+</resources>
