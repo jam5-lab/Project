@@ -142,8 +142,7 @@ class PureVideoApp:
                  fg=MUTED, bg=PANEL, font=("Segoe UI", 9), wraplength=680,
                  justify="left").pack(anchor="w", pady=(3, 8))
         tk.Entry(link_card, textvariable=self.url, bg="#252849", fg=TEXT,
-                 insertbackground=TEXT, relief="flat", font=("Segoe UI", 10))\\
-            .pack(fill="x", ipady=9)
+                 insertbackground=TEXT, relief="flat", font=("Segoe UI", 10)).pack(fill="x", ipady=9)
 
         card = tk.Frame(self.root, bg=PANEL, padx=20, pady=18)
         card.pack(fill="x", padx=28, pady=10)
