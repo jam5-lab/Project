@@ -63,7 +63,6 @@ class MainActivity : AppCompatActivity() {
     }
     private val worker = Executors.newSingleThreadExecutor()
     private val processing = AtomicBoolean(false)
-    private var engineReady = false
     private var selectedFormatIds: List<String> = emptyList()
     private var inspectedUrl: String? = null
 
@@ -469,20 +468,6 @@ class MainActivity : AppCompatActivity() {
                     throw IOException("تعذر قراءة مدة الملف؛ لا يمكن تقسيمه إلى مقاطع آمنة.")
                 }
 
-                val model = File(filesDir, MODEL_FILE)
-                if (!model.exists() || model.length() < MIN_MODEL_BYTES) {
-                    showStatus("جاري تجهيز نموذج العزل المضمّن...")
-                    assets.open(MODEL_FILE).use { source ->
-                        model.outputStream().use { target -> source.copyTo(target) }
-                    }
-                }
-                if (model.length() < MIN_MODEL_BYTES) throw IOException("ملف نموذج العزل غير مكتمل")
-                if (!engineReady) {
-                    showStatus("جاري تحميل نموذج Demucs على الجوال...")
-                    NativeEngine.loadModel(model.absolutePath)
-                    engineReady = true
-                }
-
                 val partsDir = File(workDir, "audio_parts").apply { mkdirs() }
                 val concatList = File(workDir, "audio_concat.txt")
                 concatList.delete()
@@ -523,36 +508,18 @@ class MainActivity : AppCompatActivity() {
                         throw IOException("تعذر استخراج الصوت من المقطع ${chunkIndex + 1}.")
                     }
 
-                    NativeEngine.prepareInput(raw.absolutePath, 44100, 2, prepared.absolutePath) { fraction, stage ->
-                        val overall = ((chunkIndex + fraction.coerceIn(0f, 1f)) / chunkCount * 100).toInt()
-                        showStatus("تجهيز الصوت: $overall% — المقطع ${chunkIndex + 1} من $chunkCount")
-                        true
+                    val separatedRaw = File(segmentDir, "vocals.f32")
+                    showStatus("عزل الموسيقى بنموذج MDX-Net 3_9662 على المعالج CPU...")
+                    MdxEngine.separate(this, raw, separatedRaw) { done, total ->
+                        val fraction = if (total <= 0) 0f else done.toFloat() / total
+                        val overall = ((chunkIndex + fraction) / chunkCount * 100).toInt()
+                        showStatus("عزل 3_9662: $overall% — المقطع ${chunkIndex + 1} من $chunkCount (CPU)")
                     }
-
-                    val memoryInfo = android.app.ActivityManager.MemoryInfo()
-                    (getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager)
-                        .getMemoryInfo(memoryInfo)
-                    val safeAvailable = (memoryInfo.availMem - 512L * 1024L * 1024L).coerceAtLeast(0L)
-                    val memoryBasedThreads = (
-                        safeAvailable / (650L * 1024L * 1024L)
-                    ).toInt().coerceIn(1, 3)
-                    val inferenceThreads = if (memoryInfo.lowMemory) 1 else memoryBasedThreads
-
-                    NativeEngine.separate(
-                        prepared.absolutePath,
-                        stems.absolutePath,
-                        selected = setOf("vocals", "other"),
-                        threads = inferenceThreads,
-                        computeThreads = 0,
-                        gpu = false
-                    ) { fraction, stage ->
-                        val overall = ((chunkIndex + fraction.coerceIn(0f, 1f)) / chunkCount * 100).toInt()
-                        showStatus(
-                            "عزل الموسيقى: $overall% — المقطع ${chunkIndex + 1} من $chunkCount " +
-                                "($inferenceThreads مسارات متزامنة)"
-                        )
-                        true
-                    }
+                    runFfmpeg(
+                        "-hide_banner -nostdin -loglevel error -y -f f32le -ar 44100 -ac 2 " +
+                            "-i ${quote(separatedRaw.absolutePath)} -c:a pcm_s16le " +
+                            "${quote(File(stems, "vocals.wav").absolutePath)}"
+                    )
 
                     val vocals = File(stems, "vocals.wav")
                     val ambience = File(stems, "other.wav")
@@ -957,8 +924,6 @@ class MainActivity : AppCompatActivity() {
         private const val UPDATE_PREFS = "purevideo_update_download"
         private const val UPDATE_DOWNLOAD_ID = "download_id"
         private const val UPDATE_APK_NAME = "PureVideo-update.apk"
-        private const val MODEL_FILE = "htdemucs_6s.safetensors"
-        private const val MIN_MODEL_BYTES = 50_000_000L
         private const val PROCESSED_PREFS = "purevideo_processed_links"
         private const val CHUNK_SECONDS = 300
         private const val CHUNK_OVERLAP_SECONDS = 15.0
