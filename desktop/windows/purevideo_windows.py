@@ -14,6 +14,19 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
 
 APP_TITLE = "PureVideo"
+
+# Common video formats supported by FFmpeg/FFprobe.
+# The actual media type is detected from streams, not the filename suffix.
+VIDEO_EXTENSIONS = (
+    ".mp4", ".m4v", ".mkv", ".mov", ".avi", ".webm", ".wmv", ".flv",
+    ".mpeg", ".mpg", ".mpe", ".m2v", ".ts", ".mts", ".m2ts", ".3gp",
+    ".3g2", ".ogv", ".vob", ".asf", ".divx", ".f4v", ".mxf", ".dv",
+    ".y4m", ".nut", ".rm", ".rmvb", ".mpv", ".mpg2", ".mpg4",
+)
+AUDIO_EXTENSIONS = (
+    ".mp3", ".wav", ".m4a", ".aac", ".flac", ".ogg", ".opus",
+    ".wma", ".aiff", ".aif", ".alac", ".ac3", ".eac3", ".amr",
+)
 BG = "#101126"
 PANEL = "#1b1d3a"
 TEXT = "#f4f3ff"
@@ -239,10 +252,17 @@ class PureVideoApp:
             self._log("النموذج الافتراضي: htdemucs_6s، مع الرجوع إلى htdemucs إذا لم يكن مدعومًا.")
 
     def _choose_file(self):
+        video_patterns = " ".join("*" + ext for ext in VIDEO_EXTENSIONS)
+        audio_patterns = " ".join("*" + ext for ext in AUDIO_EXTENSIONS)
+        media_patterns = video_patterns + " " + audio_patterns
         path = filedialog.askopenfilename(
             title="اختيار فيديو أو صوت",
-            filetypes=[("ملفات وسائط", "*.mp4 *.mkv *.mov *.avi *.webm *.mp3 *.wav *.m4a *.aac *.flac *.ogg"),
-                       ("كل الملفات", "*.*")]
+            filetypes=[
+                ("كل ملفات الفيديو الشائعة", video_patterns),
+                ("كل ملفات الصوت الشائعة", audio_patterns),
+                ("جميع ملفات الوسائط", media_patterns),
+                ("كل الملفات — بما فيها الامتدادات الأخرى", "*.*"),
+            ],
         )
         if path:
             self.source.set(path)
@@ -328,8 +348,14 @@ class PureVideoApp:
                      "-o", str(download_dir / "%(title).180B.%(ext)s"), url],
                     "تنزيل الفيديو من الرابط"
                 )
-                candidates = [p for p in download_dir.iterdir() if p.is_file()
-                              and p.suffix.lower() in {".mp4", ".mkv", ".webm", ".mov", ".avi", ".m4a", ".mp3", ".wav"}]
+                candidates = [
+                    p for p in download_dir.iterdir()
+                    if p.is_file()
+                    and p.suffix.lower() not in {
+                        ".part", ".ytdl", ".json", ".description", ".jpg",
+                        ".jpeg", ".png", ".webp", ".vtt", ".srt",
+                    }
+                ]
                 if not candidates:
                     raise RuntimeError("لم يعثر yt-dlp على ملف فيديو بعد التنزيل. قد يكون الرابط غير مدعوم أو يتطلب تسجيل دخول.")
                 source = max(candidates, key=lambda p: p.stat().st_mtime)
@@ -388,13 +414,32 @@ class PureVideoApp:
 
             self.events.put(("status", "جارٍ إنشاء الملف النهائي..."))
             if is_video:
-                self._run_stream(
-                    [self.ffmpeg, "-y", "-i", str(source), "-i", str(mixed),
-                     "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy",
-                     "-c:a", "aac", "-b:a", "192k", "-shortest",
-                     "-movflags", "+faststart", str(output)],
-                    "إنشاء فيديو MP4"
-                )
+                # Try a lossless video stream copy first. If the original codec
+                # cannot be muxed into MP4, fall back to high-quality H.264.
+                copy_command = [
+                    self.ffmpeg, "-y", "-i", str(source), "-i", str(mixed),
+                    "-map", "0:v:0", "-map", "1:a:0", "-map_metadata", "0",
+                    "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+                    "-shortest", "-movflags", "+faststart", str(output),
+                ]
+                try:
+                    self._run_stream(copy_command, "حفظ الفيديو دون إعادة ترميز")
+                except RuntimeError as copy_error:
+                    self.events.put((
+                        "log",
+                        "تعذر وضع ترميز الفيديو الأصلي داخل MP4؛ ستتم إعادة ترميز الفيديو إلى H.264 بجودة عالية. "
+                        + str(copy_error),
+                    ))
+                    self._run_stream(
+                        [
+                            self.ffmpeg, "-y", "-i", str(source), "-i", str(mixed),
+                            "-map", "0:v:0", "-map", "1:a:0", "-map_metadata", "0",
+                            "-c:v", "libx264", "-preset", "medium", "-crf", "18",
+                            "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k",
+                            "-shortest", "-movflags", "+faststart", str(output),
+                        ],
+                        "تحويل الفيديو إلى MP4 متوافق بجودة عالية",
+                    )
             else:
                 self._run_stream(
                     [self.ffmpeg, "-y", "-i", str(mixed), "-vn",
