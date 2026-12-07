@@ -23,6 +23,9 @@ object MdxEngine {
     private const val MODEL_URL = "https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models/UVR_MDXNET_3_9662.onnx"
     private const val MODEL_SIZE = 29_704_436L
     private const val MODEL_SHA256 = "e02220e80d8253f4c2209f8924298b2b686bbdf2868b788ff5500fb9bd94aadc"
+    private const val MODEL_CONNECT_TIMEOUT_MS = 25_000
+    private const val MODEL_READ_TIMEOUT_MS = 90_000
+    private const val MODEL_MAX_ATTEMPTS = 3
     private const val N_FFT = 6144
     private const val DIM_F = 2048
     private const val DIM_T = 256
@@ -34,9 +37,10 @@ object MdxEngine {
         context: Context,
         inputF32: File,
         outputF32: File,
+        modelProgress: (Long, Long) -> Unit = { _, _ -> },
         progress: (Int, Int) -> Unit
     ) {
-        val modelFile = ensureModel(context)
+        val modelFile = ensureModel(context, modelProgress)
         PcmFileReader(inputF32).use { source ->
             PcmFileWriter(outputF32).use { writer ->
                 val ortModel = CpuOrtSpectrogramModel(modelFile)
@@ -62,35 +66,122 @@ object MdxEngine {
         }
     }
 
-    private fun ensureModel(context: Context): File {
+    /**
+     * Reuses a verified cached model. Partial downloads are retained and resumed with
+     * HTTP Range when the server supports it; a full response safely replaces the part.
+     */
+    private fun ensureModel(context: Context, progress: (Long, Long) -> Unit): File {
         val dir = File(context.filesDir, "models").apply { mkdirs() }
         val target = File(dir, MODEL_NAME)
-        if (target.isFile && target.length() == MODEL_SIZE) return target
+        if (isValidModel(target)) return target
+        if (target.exists()) target.delete()
 
         val part = File(dir, "$MODEL_NAME.part")
-        val connection = (URL(MODEL_URL).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 20000
-            readTimeout = 60000
-            instanceFollowRedirects = true
-            requestMethod = "GET"
-        }
-        try {
-            connection.connect()
-            if (connection.responseCode !in 200..299) {
-                throw IllegalStateException("تعذر تنزيل نموذج 3_9662: HTTP ${connection.responseCode}")
+        var lastError: Exception? = null
+
+        for (attempt in 1..MODEL_MAX_ATTEMPTS) {
+            var connection: HttpURLConnection? = null
+            try {
+                val existingBytes = if (part.isFile) part.length() else 0L
+                if (existingBytes > MODEL_SIZE) part.delete()
+
+                connection = (URL(MODEL_URL).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = MODEL_CONNECT_TIMEOUT_MS
+                    readTimeout = MODEL_READ_TIMEOUT_MS
+                    instanceFollowRedirects = true
+                    requestMethod = "GET"
+                    if (existingBytes in 1 until MODEL_SIZE) {
+                        setRequestProperty("Range", "bytes=$existingBytes-")
+                    }
+                    setRequestProperty("User-Agent", "PureVideo-Android/1.0")
+                }
+
+                connection.connect()
+                val response = connection.responseCode
+
+                if (response == HttpURLConnection.HTTP_REQUESTED_RANGE_NOT_SATISFIABLE &&
+                    part.isFile && part.length() == MODEL_SIZE && isValidModel(part)
+                ) {
+                    if (target.exists()) target.delete()
+                    if (!part.renameTo(target)) throw IllegalStateException("تعذر حفظ نموذج 3_9662")
+                    return target
+                }
+
+                if (response !in 200..299) {
+                    throw IllegalStateException("تعذر تنزيل نموذج 3_9662: HTTP $response")
+                }
+
+                // Append only when the server explicitly confirms a partial response.
+                val append = response == HttpURLConnection.HTTP_PARTIAL &&
+                    existingBytes > 0L && part.isFile
+                if (!append) part.delete()
+
+                val initialBytes = if (append) part.length() else 0L
+                val declaredLength = connection.contentLengthLong
+                val expectedTotal = if (append && declaredLength >= 0L) {
+                    (initialBytes + declaredLength).coerceAtMost(MODEL_SIZE)
+                } else {
+                    MODEL_SIZE
+                }
+
+                connection.inputStream.use { input ->
+                    FileOutputStream(part, append).use { output ->
+                        val buffer = ByteArray(128 * 1024)
+                        var downloaded = initialBytes
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            output.write(buffer, 0, count)
+                            downloaded += count
+                            if (downloaded > MODEL_SIZE) {
+                                throw IllegalStateException("حجم نموذج 3_9662 أكبر من المتوقع")
+                            }
+                            progress(downloaded, MODEL_SIZE)
+                        }
+                        output.fd.sync()
+                    }
+                }
+
+                if (!isValidModel(part)) {
+                    throw IllegalStateException(
+                        "لم يكتمل تنزيل نموذج 3_9662 أو فشل التحقق منه. " +
+                            "حُفظ الجزء المكتمل لاستكمال التنزيل لاحقًا."
+                    )
+                }
+
+                if (target.exists()) target.delete()
+                if (!part.renameTo(target)) {
+                    throw IllegalStateException("تعذر حفظ نموذج 3_9662 في ملفات التطبيق")
+                }
+                progress(MODEL_SIZE, MODEL_SIZE)
+                return target
+            } catch (error: Exception) {
+                lastError = error
+                if (attempt < MODEL_MAX_ATTEMPTS) {
+                    try {
+                        Thread.sleep(1_500L * attempt)
+                    } catch (interrupted: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        throw IllegalStateException("أُلغيت محاولة تنزيل نموذج 3_9662", interrupted)
+                    }
+                }
+            } finally {
+                connection?.disconnect()
             }
-            connection.inputStream.use { input ->
-                FileOutputStream(part).use { output -> input.copyTo(output, 128 * 1024) }
-            }
-        } finally {
-            connection.disconnect()
         }
-        if (!part.isFile || part.length() != MODEL_SIZE) {
-            part.delete()
-            throw IllegalStateException("حجم نموذج 3_9662 غير مكتمل")
-        }
+
+        val detail = lastError?.message ?: "تعذر الاتصال بمصدر النموذج"
+        throw IllegalStateException(
+            "تعذر تجهيز نموذج العزل 3_9662 بعد $MODEL_MAX_ATTEMPTS محاولات: $detail. " +
+                "تحققي من الإنترنت ثم أعيدي المحاولة؛ سيُستكمل تنزيل النموذج من الجزء المحفوظ.",
+            lastError
+        )
+    }
+
+    private fun isValidModel(file: File): Boolean {
+        if (!file.isFile || file.length() != MODEL_SIZE) return false
         val digest = MessageDigest.getInstance("SHA-256")
-        part.inputStream().use { input ->
+        file.inputStream().use { input ->
             val buffer = ByteArray(128 * 1024)
             while (true) {
                 val count = input.read(buffer)
@@ -99,13 +190,7 @@ object MdxEngine {
             }
         }
         val actual = digest.digest().joinToString("") { "%02x".format(it) }
-        if (actual != MODEL_SHA256) {
-            part.delete()
-            throw IllegalStateException("فشل التحقق من سلامة نموذج 3_9662")
-        }
-        if (target.exists()) target.delete()
-        if (!part.renameTo(target)) throw IllegalStateException("تعذر حفظ نموذج 3_9662")
-        return target
+        return actual == MODEL_SHA256
     }
 }
 
