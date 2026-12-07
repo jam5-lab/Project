@@ -1,1 +1,9 @@
-<?xml version="1.0" encoding="utf-8"?><resources><color name="pv_navy">#101C2C</color><color name="pv_accent">#39D6C5</color><color name="pv_text">#F3F7FA</color><color name="pv_muted">#A9BBC9</color></resources>
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="pv_navy">#090B1C</color>
+    <color name="pv_accent">#A56BFF</color>
+    <color name="pv_cyan">#45C9FF</color>
+    <color name="pv_coral">#FF6F91</color>
+    <color name="pv_text">#F7F5FF</color>
+    <color name="pv_muted">#B8B7D0</color>
+</resources>
