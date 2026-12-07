@@ -82,8 +82,11 @@ object MdxEngine {
         for (attempt in 1..MODEL_MAX_ATTEMPTS) {
             var connection: HttpURLConnection? = null
             try {
-                val existingBytes = if (part.isFile) part.length() else 0L
-                if (existingBytes > MODEL_SIZE) part.delete()
+                var existingBytes = if (part.isFile) part.length() else 0L
+                if (existingBytes > MODEL_SIZE) {
+                    part.delete()
+                    existingBytes = 0L
+                }
 
                 connection = (URL(MODEL_URL).openConnection() as HttpURLConnection).apply {
                     connectTimeout = MODEL_CONNECT_TIMEOUT_MS
@@ -99,7 +102,7 @@ object MdxEngine {
                 connection.connect()
                 val response = connection.responseCode
 
-                if (response == HttpURLConnection.HTTP_REQUESTED_RANGE_NOT_SATISFIABLE &&
+                if (response == 416 &&
                     part.isFile && part.length() == MODEL_SIZE && isValidModel(part)
                 ) {
                     if (target.exists()) target.delete()
@@ -112,8 +115,14 @@ object MdxEngine {
                 }
 
                 // Append only when the server explicitly confirms a partial response.
+                val contentRange = connection.getHeaderField("Content-Range").orEmpty()
                 val append = response == HttpURLConnection.HTTP_PARTIAL &&
-                    existingBytes > 0L && part.isFile
+                    existingBytes > 0L && part.isFile &&
+                    contentRange.startsWith("bytes $existingBytes-")
+                if (response == HttpURLConnection.HTTP_PARTIAL && !append) {
+                    part.delete()
+                    throw IllegalStateException("استجابة استكمال تنزيل النموذج غير متطابقة؛ أعيدي المحاولة")
+                }
                 if (!append) part.delete()
 
                 val initialBytes = if (append) part.length() else 0L
