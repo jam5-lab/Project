@@ -468,11 +468,23 @@ class MainActivity : AppCompatActivity() {
 
                 val stems = File(workDir, "stems").apply { mkdirs() }
                 showStatus("جاري عزل الموسيقى محليًا. قد تستغرق العملية وقتًا...")
+                // Keep one video in flight, but let the native engine process
+                // two Demucs segments concurrently on devices with enough RAM.
+                // Each segment needs roughly 0.6 GB; smaller-memory phones stay at one.
+                val memoryInfo = android.app.ActivityManager.MemoryInfo()
+                (getSystemService(Context.ACTIVITY_SERVICE) as android.app.ActivityManager)
+                    .getMemoryInfo(memoryInfo)
+                val inferenceThreads = if (
+                    memoryInfo.totalMem >= 7L * 1024 * 1024 * 1024 &&
+                    memoryInfo.availMem >= 2L * 1024 * 1024 * 1024 &&
+                    !memoryInfo.lowMemory
+                ) 2 else 1
+                showStatus("العزل يعمل على مقاطع متزامنة: $inferenceThreads مع الحفاظ على جودة النموذج...")
                 NativeEngine.separate(
                     prepared.absolutePath,
                     stems.absolutePath,
                     selected = setOf("vocals", "other"),
-                    threads = 1,
+                    threads = inferenceThreads,
                     computeThreads = 0,
                     gpu = true
                 ) { fraction, stage ->
