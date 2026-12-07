@@ -510,8 +510,19 @@ class MainActivity : AppCompatActivity() {
                     }
 
                     val separatedRaw = File(segmentDir, "vocals.f32")
-                    showStatus("عزل الموسيقى بنموذج MDX-Net 3_9662 على المعالج CPU...")
-                    MdxEngine.separate(this, raw, separatedRaw) { done, total ->
+                    showStatus("التحقق من نموذج العزل MDX-Net 3_9662...")
+                    MdxEngine.separate(
+                        this,
+                        raw,
+                        separatedRaw,
+                        modelProgress = { downloaded, total ->
+                            val percent = if (total <= 0L) 0 else
+                                (downloaded * 100L / total).toInt()
+                            val downloadedMb = String.format(Locale.US, "%.1f", downloaded / 1_048_576.0)
+                            val totalMb = String.format(Locale.US, "%.1f", total / 1_048_576.0)
+                            showStatus("تنزيل نموذج العزل لأول مرة: $percent% ($downloadedMb من $totalMb MB)")
+                        }
+                    ) { done, total ->
                         val fraction = if (total <= 0) 0f else done.toFloat() / total
                         val overall = ((chunkIndex + fraction) / chunkCount * 100).toInt()
                         showStatus("عزل 3_9662: $overall% — المقطع ${chunkIndex + 1} من $chunkCount (CPU)")
