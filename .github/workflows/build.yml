@@ -1,4 +1,4 @@
-name: Build Offline APK
+name: Build Offline APK - MDX import fix
 
 permissions:
   contents: write
