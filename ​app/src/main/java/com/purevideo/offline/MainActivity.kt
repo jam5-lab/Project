@@ -544,7 +544,7 @@ class MainActivity : AppCompatActivity() {
                         selected = setOf("vocals", "other"),
                         threads = inferenceThreads,
                         computeThreads = 0,
-                        gpu = true
+                        gpu = false
                     ) { fraction, stage ->
                         val overall = ((chunkIndex + fraction.coerceIn(0f, 1f)) / chunkCount * 100).toInt()
                         showStatus(
