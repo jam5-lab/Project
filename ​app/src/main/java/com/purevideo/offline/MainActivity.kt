@@ -1,11 +1,17 @@
 package com.purevideo.offline
 
+import android.app.DownloadManager
+import android.content.BroadcastReceiver
 import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.provider.MediaStore
+import android.content.pm.PackageManager
 import android.util.Log
 import android.widget.Button
 import android.widget.EditText
@@ -19,6 +25,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AlertDialog
 import androidx.core.content.FileProvider
+import androidx.core.content.ContextCompat
 import com.arthenica.ffmpegkit.FFmpegKit
 import dev.ffmpegkit_maintained.ytdlp.compat.*
 import com.chaquo.python.Python
@@ -40,6 +47,14 @@ class MainActivity : AppCompatActivity() {
     private lateinit var linkProcessButton: Button
     private lateinit var updateButton: Button
     private val updateChecking = AtomicBoolean(false)
+    private var updateReceiverRegistered = false
+    private val updateDownloadReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val completedId = intent?.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID, -1L) ?: -1L
+            val expectedId = getSharedPreferences(UPDATE_PREFS, MODE_PRIVATE).getLong(UPDATE_DOWNLOAD_ID, -1L)
+            if (completedId == expectedId && completedId != -1L) handleUpdateDownload(completedId)
+        }
+    }
     private val worker = Executors.newSingleThreadExecutor()
     private val processing = AtomicBoolean(false)
     private var engineReady = false
@@ -478,54 +493,134 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * Android DownloadManager owns the persistent notification and progress UI.
+     */
     private fun downloadAndInstallUpdate(downloadUrl: String) {
-        updateButton.isEnabled = false
-        showStatus("جارٍ تنزيل تحديث PureVideo...")
-        worker.execute {
-            try {
-                val connection = URL(downloadUrl).openConnection() as HttpURLConnection
-                connection.connectTimeout = 20000
-                connection.readTimeout = 60000
-                connection.setRequestProperty("User-Agent", "PureVideo-Android")
-                val updateDir = File(cacheDir, "updates").apply { mkdirs() }
-                val apkFile = File(updateDir, "PureVideo.apk")
-                try {
-                    if (connection.responseCode !in 200..299) {
-                        throw IOException("فشل تنزيل ملف التحديث")
-                    }
-                    connection.inputStream.use { input ->
-                        FileOutputStream(apkFile).use { output -> input.copyTo(output) }
-                    }
-                } finally {
-                    connection.disconnect()
-                }
-                if (!apkFile.exists() || apkFile.length() < 1_000_000L) {
-                    throw IOException("ملف التحديث غير مكتمل")
-                }
+        if (hasActiveUpdateDownload()) {
+            showStatus("التحديث قيد التنزيل بالفعل. تابعي تقدمه من إشعار Android.")
+            return
+        }
+        try {
+            val request = DownloadManager.Request(Uri.parse(downloadUrl))
+                .setTitle("تحديث PureVideo")
+                .setDescription("جارٍ تنزيل ملف التحديث...")
+                .setMimeType("application/vnd.android.package-archive")
+                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                .setAllowedOverMetered(true)
+                .setAllowedOverRoaming(false)
+                .addRequestHeader("User-Agent", "PureVideo-Android")
+                .setDestinationInExternalFilesDir(this, Environment.DIRECTORY_DOWNLOADS, UPDATE_APK_NAME)
+            val manager = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+            val downloadId = manager.enqueue(request)
+            getSharedPreferences(UPDATE_PREFS, MODE_PRIVATE).edit()
+                .putLong(UPDATE_DOWNLOAD_ID, downloadId).apply()
+            updateButton.isEnabled = true
+            showStatus("بدأ تنزيل التحديث عبر Android. تابعي نسبة التنزيل من إشعار PureVideo.")
+        } catch (error: Exception) {
+            updateButton.isEnabled = true
+            showStatus("تعذر بدء تنزيل التحديث: \${error.message ?: "حاولي مرة أخرى"}")
+        }
+    }
 
-                val apkUri = FileProvider.getUriForFile(
-                    this, "$packageName.fileprovider", apkFile
-                )
-                runOnUiThread {
-                    try {
-                        val installIntent = Intent(Intent.ACTION_VIEW).apply {
-                            setDataAndType(apkUri, "application/vnd.android.package-archive")
-                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                        startActivity(installIntent)
-                        statusText.text = "تم تنزيل التحديث. أكملي التثبيت من نافذة Android."
-                    } catch (error: Exception) {
-                        statusText.text = "تعذر فتح مثبت Android: ${error.message}"
-                    } finally {
-                        updateButton.isEnabled = true
-                    }
+    private fun hasActiveUpdateDownload(): Boolean {
+        val id = getSharedPreferences(UPDATE_PREFS, MODE_PRIVATE).getLong(UPDATE_DOWNLOAD_ID, -1L)
+        if (id == -1L) return false
+        val manager = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+        manager.query(DownloadManager.Query().setFilterById(id)).use { cursor ->
+            if (!cursor.moveToFirst()) return false
+            val state = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))
+            return state == DownloadManager.STATUS_PENDING ||
+                state == DownloadManager.STATUS_RUNNING || state == DownloadManager.STATUS_PAUSED
+        }
+    }
+
+    private fun handleUpdateDownload(downloadId: Long) {
+        val manager = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+        manager.query(DownloadManager.Query().setFilterById(downloadId)).use { cursor ->
+            if (!cursor.moveToFirst()) {
+                clearUpdateDownload()
+                showStatus("تعذر العثور على ملف التحديث في سجل التنزيلات.")
+                return
+            }
+            when (cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))) {
+                DownloadManager.STATUS_SUCCESSFUL -> installDownloadedUpdate()
+                DownloadManager.STATUS_FAILED -> {
+                    val reason = cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON))
+                    clearUpdateDownload()
+                    showStatus("فشل تنزيل التحديث (رمز $reason). تحققي من الاتصال ثم أعيدي المحاولة.")
                 }
-            } catch (error: Exception) {
-                showStatus("تعذر تنزيل التحديث: ${error.message ?: "حاولي مرة أخرى"}")
-                runOnUiThread { if (!isFinishing && !isDestroyed) updateButton.isEnabled = true }
+                DownloadManager.STATUS_PENDING, DownloadManager.STATUS_RUNNING, DownloadManager.STATUS_PAUSED ->
+                    showStatus("تنزيل تحديث PureVideo جارٍ. تابعي النسبة من إشعار Android.")
             }
         }
+    }
+
+    private fun resumePendingUpdate() {
+        val id = getSharedPreferences(UPDATE_PREFS, MODE_PRIVATE).getLong(UPDATE_DOWNLOAD_ID, -1L)
+        if (id != -1L) handleUpdateDownload(id)
+    }
+
+    private fun installDownloadedUpdate() {
+        val apkFile = File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), UPDATE_APK_NAME)
+        try {
+            if (!apkFile.isFile || apkFile.length() < 1_000_000L) {
+                throw IOException("ملف التحديث غير مكتمل")
+            }
+            val archive = packageManager.getPackageArchiveInfo(
+                apkFile.absolutePath, PackageManager.GET_SIGNING_CERTIFICATES
+            ) ?: throw IOException("ملف APK غير صالح أو تالف")
+            if (archive.packageName != packageName) throw IOException("معرّف التطبيق داخل التحديث لا يطابق PureVideo")
+            if (archive.longVersionCode <= BuildConfig.VERSION_CODE.toLong()) {
+                throw IOException("رقم إصدار التحديث ليس أحدث من النسخة المثبتة")
+            }
+            val installed = packageManager.getPackageInfo(packageName, PackageManager.GET_SIGNING_CERTIFICATES)
+            val oldSigners = installed.signingInfo?.apkContentsSigners
+                ?: throw IOException("تعذرت قراءة شهادة توقيع النسخة المثبتة")
+            val newSigners = archive.signingInfo?.apkContentsSigners
+                ?: throw IOException("تعذرت قراءة شهادة توقيع ملف التحديث")
+            val sameSigner = oldSigners.size == newSigners.size &&
+                oldSigners.zip(newSigners).all { pair ->
+                    pair.first.toByteArray().contentEquals(pair.second.toByteArray())
+                }
+            if (!sameSigner) throw IOException("شهادة توقيع التحديث مختلفة؛ أُوقف التثبيت لحماية النسخة الحالية")
+
+            val apkUri = FileProvider.getUriForFile(this, "$packageName.fileprovider", apkFile)
+            clearUpdateDownload()
+            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(apkUri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            startActivity(installIntent)
+            showStatus("اكتمل التنزيل والتحقق من الملف والتوقيع. أكملي التثبيت من نافذة Android.")
+        } catch (error: Exception) {
+            clearUpdateDownload()
+            showStatus("لم يُفتح التثبيت: \${error.message ?: "ملف التحديث غير صالح"}")
+        }
+    }
+
+    private fun clearUpdateDownload() {
+        getSharedPreferences(UPDATE_PREFS, MODE_PRIVATE).edit().remove(UPDATE_DOWNLOAD_ID).apply()
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (!updateReceiverRegistered) {
+            ContextCompat.registerReceiver(
+                this, updateDownloadReceiver, IntentFilter(DownloadManager.ACTION_DOWNLOAD_COMPLETE),
+                ContextCompat.RECEIVER_EXPORTED
+            )
+            updateReceiverRegistered = true
+        }
+        resumePendingUpdate()
+    }
+
+    override fun onStop() {
+        if (updateReceiverRegistered) {
+            unregisterReceiver(updateDownloadReceiver)
+            updateReceiverRegistered = false
+        }
+        super.onStop()
     }
 
     override fun onDestroy() {
@@ -536,6 +631,9 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val TAG = "PureVideo"
+        private const val UPDATE_PREFS = "purevideo_update_download"
+        private const val UPDATE_DOWNLOAD_ID = "download_id"
+        private const val UPDATE_APK_NAME = "PureVideo-update.apk"
         private const val MODEL_FILE = "htdemucs_6s.safetensors"
         private const val MIN_MODEL_BYTES = 50_000_000L
     }

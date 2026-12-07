@@ -120,6 +120,16 @@ jobs:
         run: |
           ./gradle-8.7/bin/gradle :app:assembleRelease --no-daemon -PVERSION_CODE=$((1000 + GITHUB_RUN_NUMBER))
 
+      - name: Verify APK signatures and archive integrity
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/release/app-release.apk"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -n "$APKSIGNER"
+          "$APKSIGNER" verify --verbose --print-certs "$APK"
+          unzip -t "$APK" >/dev/null
+          echo "APK signature schemes and archive integrity verified."
+
       - name: Verify FFmpegKit runtime classes and native payload
         run: |
           python3 - <<'PY'

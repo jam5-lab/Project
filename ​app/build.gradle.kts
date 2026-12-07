@@ -39,6 +39,9 @@ android {
 
     signingConfigs {
         create("release") {
+            enableV1Signing = true
+            enableV2Signing = true
+            enableV3Signing = true
             val keystorePath = System.getenv("PV_KEYSTORE_PATH")
                 ?: throw GradleException("PV_KEYSTORE_PATH is missing")
             storeFile = file(keystorePath)
