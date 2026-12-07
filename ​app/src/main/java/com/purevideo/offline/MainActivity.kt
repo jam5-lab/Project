@@ -165,14 +165,15 @@ class MainActivity : AppCompatActivity() {
                 options.callAttr("__setitem__", "noplaylist", true)
                 val extractor = ytDlp.callAttr("YoutubeDL", options)
                 val info = extractor.callAttr("extract_info", video, false)
-                val formats = info.get("formats")?.asList().orEmpty()
+                val formatsObject = info.callAttr("get", "formats")
+                val formats = formatsObject?.asList().orEmpty()
 
                 // Do not reject a URL based on a possibly incomplete codec-metadata
                 // view from the Python bridge. yt-dlp selects the actual audio stream
                 // during download; if none is available, its download error is shown.
                 val formatOptions = formats.mapNotNull { format ->
-                    val formatId = format.get("format_id")?.toString().orEmpty()
-                    val videoCodec = format.get("vcodec")?.toString().orEmpty()
+                    val formatId = format.callAttr("get", "format_id")?.toString().orEmpty()
+                    val videoCodec = format.callAttr("get", "vcodec")?.toString().orEmpty()
                     if (formatId.isBlank() || videoCodec.isBlank() ||
                         videoCodec.equals("none", ignoreCase = true)
                     ) {
@@ -180,19 +181,19 @@ class MainActivity : AppCompatActivity() {
                     } else {
                         VideoFormatOption(
                             formatId = formatId,
-                            extension = format.get("ext")?.toString()?.takeIf { it.isNotBlank() } ?: "unknown",
-                            width = format.get("width")?.toString()?.toIntOrNull() ?: 0,
-                            height = format.get("height")?.toString()?.toIntOrNull() ?: 0,
-                            fps = format.get("fps")?.toString()?.toDoubleOrNull() ?: 0.0,
+                            extension = format.callAttr("get", "ext")?.toString()?.takeIf { it.isNotBlank() } ?: "unknown",
+                            width = format.callAttr("get", "width")?.toString()?.toIntOrNull() ?: 0,
+                            height = format.callAttr("get", "height")?.toString()?.toIntOrNull() ?: 0,
+                            fps = format.callAttr("get", "fps")?.toString()?.toDoubleOrNull() ?: 0.0,
                             videoCodec = videoCodec,
-                            audioCodec = format.get("acodec")?.toString().orEmpty()
+                            audioCodec = format.callAttr("get", "acodec")?.toString().orEmpty()
                         )
                     }
                 }
                 val availableFormats = VideoFormatSelector.fromFormats(formatOptions)
                 val selectors = availableFormats.map { it.formatId }
                 val labels = availableFormats.map { it.label }
-                val title = info.get("title")?.toString().orEmpty()
+                val title = info.callAttr("get", "title")?.toString().orEmpty()
                 runOnUiThread {
                     selectedFormatIds = selectors
                     inspectedUrl = video
@@ -201,7 +202,7 @@ class MainActivity : AppCompatActivity() {
                     )
                     qualitySpinner.setSelection(0)
                     statusText.text = if (labels.isEmpty()) {
-                        "لم يعثر الرابط على صيغ فيديو قابلة للتنزيل."
+                        "لم يعثر yt-dlp على صيغ فيديو. عدد السجلات المستلمة: ${formats.size}."
                     } else {
                         "تم فحص الفيديو: ${title.ifBlank { "بدون عنوان" }} — ${labels.size} صيغة فيديو متاحة."
                     }
