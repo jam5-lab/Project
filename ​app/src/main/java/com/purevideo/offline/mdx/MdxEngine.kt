@@ -129,7 +129,7 @@ private class CpuOrtSpectrogramModel(modelFile: File) : SpectrogramModel {
         input.rewind()
         OnnxTensor.createTensor(env, input, longArrayOf(1, 4, 2048, 256)).use { tensor ->
             session.run(mapOf("input" to tensor)).use { result ->
-                val value = result.get("output").orElseThrow().value as FloatBuffer
+                val value = (result.get("output").orElseThrow() as OnnxTensor).floatBuffer
                 value.rewind()
                 output.rewind()
                 output.put(value)
