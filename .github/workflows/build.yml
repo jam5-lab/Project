@@ -82,13 +82,12 @@ jobs:
           git -C app/src/main/cpp/demucs-engine submodule update --init --recursive
           test -f app/src/main/cpp/demucs-engine/third_party/eigen/Eigen/Dense
 
-      - name: Bundle offline Demucs weights
+      - name: Confirm MDX-Net CPU integration sources
         run: |
-          mkdir -p app/src/main/assets
-          curl -L --fail --retry 3 \
-            "https://huggingface.co/adefossez/HTDemucs-6s/resolve/3c5ee475be622df764938de97e4281a7b07ffa58/5c90dfd2.safetensors" \
-            -o app/src/main/assets/htdemucs_6s.safetensors
-          echo "d2a1745f0744721f6b8ca5bf469b67c651ea5ed1b52998cab033b2158609d411  app/src/main/assets/htdemucs_6s.safetensors" | sha256sum -c -
+          test -f app/src/main/java/com/purevideo/offline/mdx/MdxEngine.kt
+          test -f app/src/main/java/com/purevideo/offline/mdx/MdxSeparator.kt
+          test -f app/src/main/java/com/purevideo/offline/mdx/Stft.kt
+          test -f app/src/main/java/com/purevideo/offline/mdx/Fft.kt
 
       - name: Install Gradle
         run: |
