@@ -12,6 +12,8 @@ import android.media.MediaFormat
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.PowerManager
+import android.provider.Settings
 import android.provider.MediaStore
 import android.content.pm.PackageManager
 import android.Manifest
@@ -642,6 +644,7 @@ class MainActivity : AppCompatActivity() {
         ) {
             notificationPermissionRequest.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
+        requestBatteryOptimizationExemptionIfNeeded()
         return try {
             val serviceIntent = Intent(this, ProcessingKeepAliveService::class.java)
                 .setAction(ProcessingKeepAliveService.ACTION_START)
@@ -652,6 +655,46 @@ class MainActivity : AppCompatActivity() {
                 "تعذر تشغيل خدمة حماية العزل في الخلفية: ${error.message ?: "خطأ غير معروف"}"
             false
         }
+    }
+
+    /**
+     * Ask Android to exempt PureVideo from Doze/app standby restrictions.
+     * The user remains in control; declining does not block local processing.
+     */
+    private fun requestBatteryOptimizationExemptionIfNeeded() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
+        if (powerManager.isIgnoringBatteryOptimizations(packageName)) return
+
+        val preferences = getSharedPreferences("purevideo_runtime", MODE_PRIVATE)
+        if (preferences.getBoolean("battery_exemption_prompt_shown", false)) return
+        preferences.edit().putBoolean("battery_exemption_prompt_shown", true).apply()
+
+        AlertDialog.Builder(this)
+            .setTitle("السماح باستمرار العزل")
+            .setMessage(
+                "قد يوقف Android أو وضع توفير الطاقة المعالجة الطويلة عند إغلاق الشاشة. " +
+                    "يمكن السماح لـ PureVideo بالعمل دون تحسينات البطارية أثناء العزل. " +
+                    "سيظل بإمكانك إيقاف التطبيق أو إلغاء الإذن من إعدادات الهاتف."
+            )
+            .setNegativeButton("ليس الآن", null)
+            .setPositiveButton("السماح") { _, _ ->
+                try {
+                    val request = Intent(
+                        Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                        Uri.parse("package:$packageName")
+                    )
+                    startActivity(request)
+                } catch (error: Exception) {
+                    Log.w(TAG, "Battery optimization exemption request unavailable", error)
+                    try {
+                        startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                    } catch (_: Exception) {
+                        showStatus("يمكن ضبط البطارية يدويًا من إعدادات التطبيق في الهاتف.")
+                    }
+                }
+            }
+            .show()
     }
 
     private fun stopKeepAliveService() {
