@@ -49,6 +49,9 @@ import kotlin.math.min
 
 class MainActivity : AppCompatActivity() {
     private var selectedUri: Uri? = null
+    private var selectedUris: List<Uri> = emptyList()
+    private val pendingLocalUris = mutableListOf<Uri>()
+    private var batchAudioOnly = false
     private lateinit var statusText: TextView
     private lateinit var startButton: Button
     private lateinit var linkInput: EditText
@@ -74,15 +77,21 @@ class MainActivity : AppCompatActivity() {
     private var selectedFormatIds: List<String> = emptyList()
     private var inspectedUrl: String? = null
 
-    private val picker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        selectedUri = uri
-        statusText.text = if (uri == null) "لم يتم اختيار ملف" else "تم اختيار الملف. جاهز للمعالجة دون إنترنت."
-        if (uri != null) {
+    private val picker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        selectedUris = uris.take(2)
+        selectedUri = selectedUris.firstOrNull()
+        selectedUris.forEach { uri ->
             try {
                 contentResolver.takePersistableUriPermission(
                     uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
                 )
-            } catch (_: Exception) { /* Some providers do not grant persistable access. */ }
+            } catch (_: Exception) { /* Temporary read access remains available. */ }
+        }
+        statusText.text = when {
+            selectedUris.isEmpty() -> "لم يتم اختيار ملف"
+            uris.size > 2 -> "تم اختيار أول ملفين فقط. ستتم معالجتهما بالتتابع دون تشغيل عمليتين ثقيلتين معًا."
+            selectedUris.size == 2 -> "تم اختيار ملفين. ستتم معالجتهما بالتتابع دون إنترنت."
+            else -> "تم اختيار ملف واحد. جاهز للمعالجة دون إنترنت."
         }
     }
 
@@ -117,26 +126,29 @@ class MainActivity : AppCompatActivity() {
         acceptSharedMedia(intent)
         acceptSharedLink(intent)
         inspectButton.setOnClickListener { inspectRemoteUrl() }
-        linkProcessButton.setOnClickListener { processRemoteUrl() }
-        updateButton.setOnClickListener { checkForUpdates(showUpToDate = true) }
+        linkProcessButton.setOnClickListener { processRemoteUrl() }        updateButton.setOnClickListener { checkForUpdates(showUpToDate = true) }
         checkForUpdates(showUpToDate = false)
 
         selectButton.setOnClickListener {
             if (!processing.get()) picker.launch(arrayOf("video/*", "audio/*"))
         }
         startButton.setOnClickListener {
-            val uri = selectedUri
-            if (uri == null) {
+            val files = selectedUris.ifEmpty { listOfNotNull(selectedUri) }
+            if (files.isEmpty()) {
                 statusText.text = "اختاري ملف فيديو أو صوت أولاً"
                 return@setOnClickListener
             }
-            processLocally(uri, modeGroup.checkedRadioButtonId == R.id.modeAudio)
+            pendingLocalUris.clear()
+            pendingLocalUris.addAll(files.drop(1).take(1))
+            batchAudioOnly = modeGroup.checkedRadioButtonId == R.id.modeAudio
+            processLocally(files.first(), batchAudioOnly)
         }
     }
     private fun acceptSharedMedia(incoming: Intent?) {
         if (incoming?.action != Intent.ACTION_SEND) return
         val sharedUri = incoming.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) ?: return
         selectedUri = sharedUri
+        selectedUris = listOf(sharedUri)
         try {
             contentResolver.takePersistableUriPermission(
                 sharedUri, Intent.FLAG_GRANT_READ_URI_PERMISSION
@@ -237,8 +249,7 @@ class MainActivity : AppCompatActivity() {
                     }
                     val availableFormats = VideoFormatSelector.fromFormats(formatOptions)
                     selectors = availableFormats.map { it.formatId }
-                    labels = availableFormats.map { it.label }
-                }
+                    labels = availableFormats.map { it.label }                }
                 val title = info.callAttr("get", "title")?.toString().orEmpty()
                 runOnUiThread {
                     selectedFormatIds = selectors
@@ -357,8 +368,7 @@ class MainActivity : AppCompatActivity() {
                 if (!handedOffToLocalProcessing) {
                     stopKeepAliveService()
                     runOnUiThread {
-                        linkProcessButton.isEnabled = true
-                        inspectButton.isEnabled = true
+                        linkProcessButton.isEnabled = true                        inspectButton.isEnabled = true
                         startButton.isEnabled = true
                     }
                 }
@@ -477,8 +487,7 @@ class MainActivity : AppCompatActivity() {
             val compatibleCommand = "-hide_banner -nostdin -loglevel error -y " + inputs +
                 "-map 0:v:0 -map 1:a:0 -c:v libx264 -preset ultrafast -crf 18 " +
                 "-pix_fmt yuv420p -c:a aac -b:a 192k -movflags +faststart " +
-                quote(output.absolutePath)
-            try {
+                quote(output.absolutePath)            try {
                 runFfmpeg(compatibleCommand)
             } catch (encodeError: Exception) {
                 throw IOException(
@@ -597,8 +606,7 @@ class MainActivity : AppCompatActivity() {
                     )
 
                     val vocals = File(stems, "vocals.wav")
-                    val ambience = File(stems, "other.wav")
-                    if (!vocals.isFile || vocals.length() == 0L) {
+                    val ambience = File(stems, "other.wav")                    if (!vocals.isFile || vocals.length() == 0L) {
                         throw IOException("لم ينتج محرك العزل مسار الصوت البشري في المقطع ${chunkIndex + 1}.")
                     }
                     val temporaryPart = File(
@@ -679,7 +687,19 @@ class MainActivity : AppCompatActivity() {
                     workDir.deleteRecursively()
                     downloadedFile?.parentFile?.deleteRecursively()
                 }
+                val nextUri = if (completed && pendingLocalUris.isNotEmpty()) {
+                    pendingLocalUris.removeAt(0)
+                } else {
+                    pendingLocalUris.clear()
+                    null
+                }
                 stopKeepAliveService()
+                if (nextUri != null) {
+                    runOnUiThread {
+                        statusText.text = "اكتمل الملف الأول. جارٍ بدء معالجة الملف الثاني..."
+                        processLocally(nextUri, audioOnly)
+                    }
+                }
             }
         }
     }
@@ -717,8 +737,7 @@ class MainActivity : AppCompatActivity() {
         if (preferences.getBoolean("battery_exemption_prompt_shown", false)) return
         preferences.edit().putBoolean("battery_exemption_prompt_shown", true).apply()
 
-        AlertDialog.Builder(this)
-            .setTitle("السماح باستمرار العزل")
+        AlertDialog.Builder(this)            .setTitle("السماح باستمرار العزل")
             .setMessage(
                 "قد يوقف Android أو وضع توفير الطاقة المعالجة الطويلة عند إغلاق الشاشة. " +
                     "يمكن السماح لـ PureVideo بالعمل دون تحسينات البطارية أثناء العزل. " +
@@ -837,8 +856,7 @@ class MainActivity : AppCompatActivity() {
         String.format(Locale.US, "%.6f", seconds.coerceAtLeast(0.0))
 
     private fun appendConcatEntry(listFile: File, mediaFile: File) {
-        val escapedPath = mediaFile.absolutePath
-            .replace("\\", "\\\\")
+        val escapedPath = mediaFile.absolutePath            .replace("\\", "\\\\")
             .replace("'", "'\\''")
         listFile.appendText("file '$escapedPath'\n", Charsets.UTF_8)
     }
@@ -957,8 +975,7 @@ class MainActivity : AppCompatActivity() {
         } catch (error: Exception) {
             updateButton.isEnabled = true
             showStatus("تعذر بدء تنزيل التحديث: ${error.message ?: "حاولي مرة أخرى"}")
-        }
-    }
+        }    }
 
     private fun hasActiveUpdateDownload(): Boolean {
         val id = getSharedPreferences(UPDATE_PREFS, MODE_PRIVATE).getLong(UPDATE_DOWNLOAD_ID, -1L)
