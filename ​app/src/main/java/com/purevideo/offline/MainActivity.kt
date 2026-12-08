@@ -200,17 +200,9 @@ class MainActivity : AppCompatActivity() {
                 options.callAttr("__setitem__", "no_warnings", true)
                 options.callAttr("__setitem__", "skip_download", true)
                 options.callAttr("__setitem__", "noplaylist", true)
-                if (isYouTubeUrl(video)) {
-                    // The public TV client does not require a GVS PO Token.
-                    // Use the same client for inspection and download so format IDs match.
-                    val extractorArgs = python.getBuiltins().callAttr("dict")
-                    val youtubeArgs = python.getBuiltins().callAttr("dict")
-                    val playerClients = python.getBuiltins().callAttr("list")
-                    playerClients.callAttr("append", "tv")
-                    youtubeArgs.callAttr("__setitem__", "player_client", playerClients)
-                    extractorArgs.callAttr("__setitem__", "youtube", youtubeArgs)
-                    options.callAttr("__setitem__", "extractor_args", extractorArgs)
-                }
+                // Let yt-dlp choose its current default YouTube clients. Hard-coding
+                // the legacy TV client causes UNPLAYABLE / "The page needs to be reloaded"
+                // on affected videos. The same defaults are used during download.
                 val extractor = ytDlp.callAttr("YoutubeDL", options)
                 val info = extractor.callAttr("extract_info", video, false)
                 val formatsObject = info.callAttr("get", "formats")
@@ -448,9 +440,7 @@ class MainActivity : AppCompatActivity() {
             addOption("--extractor-retries", "3")
             addOption("--socket-timeout", "60")
             addOption("--concurrent-fragments", "3")
-            if (isYouTubeUrl(url)) {
-                addOption("--extractor-args", "youtube:player_client=tv")
-            }
+            // Keep yt-dlp's default YouTube client selection in sync with inspection.
             addOption("-f", selector)
         }
 
