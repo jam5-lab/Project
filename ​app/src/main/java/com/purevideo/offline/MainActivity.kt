@@ -317,16 +317,32 @@ class MainActivity : AppCompatActivity() {
                 val downloadDir = File(cacheDir, "purevideo_download_$remoteCacheKey").apply { mkdirs() }
                 val readyFile: File
                 if (audioOnly) {
-                    // Strict audio-only selection: never silently fall back to video.
-                    readyFile = downloadYtDlpTrack(
-                        url = video,
-                        selector = selectedFormatId,
-                        directory = downloadDir,
-                        outputPrefix = "audio",
-                        progressLabel = "تنزيل الصوت فقط"
-                    )
-                    if (!hasMediaTrack(readyFile, "audio/") || hasMediaTrack(readyFile, "video/")) {
-                        throw IOException("الصيغة المختارة لم تنتج ملفًا صوتيًا خالصًا؛ أُوقف التنزيل بدل حفظ فيديو بالخطأ.")
+                    // Try the selected audio-only stream first. If YouTube rejects that
+                    // adaptive audio URL with 403, fall back to a progressive A/V format
+                    // and let the existing offline pipeline discard its video track.
+                    readyFile = try {
+                        downloadYtDlpTrack(
+                            url = video,
+                            selector = selectedFormatId,
+                            directory = downloadDir,
+                            outputPrefix = "audio",
+                            progressLabel = "تنزيل الصوت فقط"
+                        )
+                    } catch (error: Exception) {
+                        if (!isForbiddenDownloadError(error)) throw error
+                        showStatus(
+                            "رفض YouTube مسار الصوت المنفصل (403). ستُنزّل نسخة فيديو مؤقتة لاستخراج الصوت منها؛ قد تستهلك بيانات أكثر..."
+                        )
+                        downloadYtDlpTrack(
+                            url = video,
+                            selector = "best[acodec!=none][vcodec!=none]",
+                            directory = downloadDir,
+                            outputPrefix = "audio_source",
+                            progressLabel = "تنزيل مصدر مؤقت لاستخراج الصوت"
+                        )
+                    }
+                    if (!hasMediaTrack(readyFile, "audio/")) {
+                        throw IOException("الملف الذي نُزّل لا يحتوي مسارًا صوتيًا صالحًا.")
                     }
                 } else {
                     val videoFile = downloadYtDlpTrack(
@@ -340,22 +356,40 @@ class MainActivity : AppCompatActivity() {
                         videoFile
                     } else {
                         showStatus("الفيديو بلا مسار صوت. جارٍ تنزيل الصوت المرافق...")
-                        val audioFile = downloadYtDlpTrack(
-                            url = video,
-                            selector = "bestaudio[ext=m4a]/bestaudio",
-                            directory = downloadDir,
-                            outputPrefix = "audio",
-                            progressLabel = "تنزيل صوت الفيديو"
-                        )
-                        if (!hasMediaTrack(audioFile, "audio/") || hasMediaTrack(audioFile, "video/")) {
-                            throw IOException("تعذر الحصول على مسار صوت مستقل صالح للفيديو.")
+                        try {
+                            val audioFile = downloadYtDlpTrack(
+                                url = video,
+                                selector = "bestaudio[ext=m4a]/bestaudio",
+                                directory = downloadDir,
+                                outputPrefix = "audio",
+                                progressLabel = "تنزيل صوت الفيديو"
+                            )
+                            if (!hasMediaTrack(audioFile, "audio/") || hasMediaTrack(audioFile, "video/")) {
+                                throw IOException("تعذر الحصول على مسار صوت مستقل صالح للفيديو.")
+                            }
+                            val merged = File(downloadDir, "merged.mp4")
+                            mergeDownloadedStreams(videoFile, audioFile, merged)
+                            if (!hasMediaTrack(merged, "video/") || !hasMediaTrack(merged, "audio/")) {
+                                throw IOException("فشل دمج مساري الفيديو والصوت.")
+                            }
+                            merged
+                        } catch (error: Exception) {
+                            if (!isForbiddenDownloadError(error)) throw error
+                            showStatus(
+                                "رفض YouTube مسار الصوت المنفصل (403). جارٍ تجربة صيغة فيديو وصوت مدمجين بدلًا منه..."
+                            )
+                            val combined = downloadYtDlpTrack(
+                                url = video,
+                                selector = "best[acodec!=none][vcodec!=none]",
+                                directory = downloadDir,
+                                outputPrefix = "video_combined",
+                                progressLabel = "تنزيل فيديو مع صوت مدمج"
+                            )
+                            if (!hasMediaTrack(combined, "video/") || !hasMediaTrack(combined, "audio/")) {
+                                throw IOException("الصيغة البديلة لا تحتوي مساري الفيديو والصوت.")
+                            }
+                            combined
                         }
-                        val merged = File(downloadDir, "merged.mp4")
-                        mergeDownloadedStreams(videoFile, audioFile, merged)
-                        if (!hasMediaTrack(merged, "video/") || !hasMediaTrack(merged, "audio/")) {
-                            throw IOException("فشل دمج مساري الفيديو والصوت.")
-                        }
-                        merged
                     }
                     if (!hasMediaTrack(readyFile, "video/") || !hasMediaTrack(readyFile, "audio/")) {
                         throw IOException("ملف الفيديو لا يحتوي مساري الفيديو والصوت.")
@@ -390,6 +424,18 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** Detects a YouTube 403 so the caller can try a compatible combined stream. */
+    private fun isForbiddenDownloadError(error: Throwable): Boolean {
+        var current: Throwable? = error
+        while (current != null) {
+            if (Regex("(?i)(HTTP Error 403|\\b403\\b|Forbidden)").containsMatchIn(current.message.orEmpty())) {
+                return true
+            }
+            current = current.cause
+        }
+        return false
+    }
+
     /** Returns true only for public YouTube hostnames. */
     private fun isYouTubeUrl(value: String): Boolean {
         return try {
@@ -415,7 +461,7 @@ class MainActivity : AppCompatActivity() {
         progressLabel: String
     ): File {
         directory.mkdirs()
-        val expectedMime = if (outputPrefix == "video") "video/" else "audio/"
+        val expectedMime = if (outputPrefix == "video" || outputPrefix == "video_combined" || outputPrefix == "audio_source") "video/" else "audio/"
         val existing = directory.listFiles()
             ?.filter {
                 it.isFile && it.name.startsWith("$outputPrefix.") &&
