@@ -14,6 +14,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
 import android.content.pm.PackageManager
+import android.Manifest
 import android.util.Log
 import android.widget.Button
 import android.widget.EditText
@@ -63,6 +64,8 @@ class MainActivity : AppCompatActivity() {
         }
     }
     private val worker = Executors.newSingleThreadExecutor()
+    private val notificationPermissionRequest =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
     private val processing = AtomicBoolean(false)
     private var selectedFormatIds: List<String> = emptyList()
     private var inspectedUrl: String? = null
@@ -235,6 +238,10 @@ class MainActivity : AppCompatActivity() {
         val remoteCacheKey = cacheKey("$video|$selectedFormatId")
         if (hasProcessedRemoteOutput(remoteCacheKey)) return
         if (!processing.compareAndSet(false, true)) return
+        if (!startKeepAliveService()) {
+            processing.set(false)
+            return
+        }
 
         linkProcessButton.isEnabled = false
         inspectButton.isEnabled = false
@@ -296,6 +303,7 @@ class MainActivity : AppCompatActivity() {
                 )
             } finally {
                 if (!handedOffToLocalProcessing) {
+                    stopKeepAliveService()
                     runOnUiThread {
                         linkProcessButton.isEnabled = true
                         inspectButton.isEnabled = true
@@ -441,6 +449,10 @@ class MainActivity : AppCompatActivity() {
         remoteCacheKey: String? = null
     ) {
         if (!alreadyProcessing && !processing.compareAndSet(false, true)) return
+        if (!alreadyProcessing && !startKeepAliveService()) {
+            processing.set(false)
+            return
+        }
         startButton.isEnabled = false
         statusText.text = "جاري تجهيز محرك العزل المحلي..."
 
@@ -618,7 +630,35 @@ class MainActivity : AppCompatActivity() {
                     workDir.deleteRecursively()
                     downloadedFile?.parentFile?.deleteRecursively()
                 }
+                stopKeepAliveService()
             }
+        }
+    }
+
+    private fun startKeepAliveService(): Boolean {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionRequest.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        return try {
+            val serviceIntent = Intent(this, ProcessingKeepAliveService::class.java)
+                .setAction(ProcessingKeepAliveService.ACTION_START)
+            ContextCompat.startForegroundService(this, serviceIntent)
+            true
+        } catch (error: Exception) {
+            statusText.text =
+                "تعذر تشغيل خدمة حماية العزل في الخلفية: ${error.message ?: "خطأ غير معروف"}"
+            false
+        }
+    }
+
+    private fun stopKeepAliveService() {
+        try {
+            stopService(Intent(applicationContext, ProcessingKeepAliveService::class.java))
+        } catch (error: Exception) {
+            Log.w(TAG, "Could not stop processing foreground service", error)
         }
     }
 
@@ -718,6 +758,9 @@ class MainActivity : AppCompatActivity() {
         "\"${value.replace("\\", "\\\\").replace("\"", "\\\"")}\""
 
     private fun showStatus(message: String) {
+        if (processing.get()) {
+            ProcessingNotification.update(applicationContext, message)
+        }
         runOnUiThread { if (!isFinishing && !isDestroyed) statusText.text = message }
     }
 
