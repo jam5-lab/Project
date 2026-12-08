@@ -151,6 +151,43 @@ jobs:
           print("Verified FFmpegKit, ONNX Runtime CPU libraries, and MDX-Net 3_9662 classes.")
           PY
 
+      - name: Verify unified yt-dlp Android runtime
+        run: |
+          python3 - <<'PY'
+          import glob
+          import zipfile
+
+          apks = glob.glob("app/build/outputs/apk/release/app-release.apk")
+          if not apks:
+              raise SystemExit("APK was not produced")
+          required_classes = (
+              b"com/yausername/youtubedl_android/YoutubeDL",
+              b"com/yausername/youtubedl_android/YoutubeDLRequest",
+              b"com/yausername/youtubedl_android/mapper/VideoInfo",
+              b"com/yausername/youtubedl_android/mapper/VideoFormat",
+          )
+          required_native = (
+              "lib/arm64-v8a/libpython.so",
+              "lib/arm64-v8a/libpython.zip.so",
+              "lib/arm64-v8a/libffmpeg.so",
+              "lib/arm64-v8a/libqjs.so",
+          )
+          with zipfile.ZipFile(apks[0]) as archive:
+              names = set(archive.namelist())
+              dex_names = [name for name in names
+                           if name.startswith("classes") and name.endswith(".dex")]
+              dex = b"".join(archive.read(name) for name in dex_names)
+              for item in required_classes:
+                  if item not in dex:
+                      raise SystemExit("Missing yt-dlp Android class: " + item.decode("ascii"))
+              for item in required_native:
+                  if item not in names:
+                      raise SystemExit("Missing yt-dlp native runtime: " + item)
+              if b"dev/ffmpegkit_maintained/ytdlp" in dex:
+                  raise SystemExit("Obsolete JitPack compatibility classes remain in APK")
+          print("Verified unified yt-dlp Android classes and arm64 native runtime.")
+          PY
+
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
