@@ -62,7 +62,7 @@ class ProcessingKeepAliveService : Service() {
         }
 
         acquireWakeLock()
-        return START_NOT_STICKY
+        return START_STICKY
     }
 
     private fun acquireWakeLock() {
