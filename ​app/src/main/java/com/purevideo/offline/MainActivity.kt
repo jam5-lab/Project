@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.Settings
 import android.provider.MediaStore
 import android.provider.OpenableColumns
@@ -80,6 +81,7 @@ class MainActivity : AppCompatActivity() {
     private val processing = AtomicBoolean(false)
     private val cancelRequested = AtomicBoolean(false)
     @Volatile private var activeMdxProcessor: MdxEngine.Processor? = null
+    @Volatile private var activeProcessingStartedAtMs: Long = 0L
     private val activeYtDlpProcessId = "PureVideo-" + UUID.randomUUID().toString()
     private val downloaderUpdateStarted = AtomicBoolean(false)
     private var selectedFormatIds: List<String> = emptyList()
@@ -679,11 +681,19 @@ class MainActivity : AppCompatActivity() {
         statusText.text = "جاري تجهيز محرك العزل المحلي..."
 
         worker.execute {
+            val totalStartedAt = SystemClock.elapsedRealtime()
+            activeProcessingStartedAtMs = totalStartedAt
+            var inputPreparationMs = 0L
+            var audioExtractionMs = 0L
+            var mdxInferenceMs = 0L
+            var audioPostProcessingMs = 0L
+            var finalMuxMs = 0L
             val workKey = remoteCacheKey ?: ("local_" + java.lang.System.nanoTime().toString())
             val workDir = File(cacheDir, "purevideo_work_$workKey").apply { mkdirs() }
             var completed = false
             try {
                 ensureNotCancelled()
+                val inputPreparationStartedAt = SystemClock.elapsedRealtime()
                 val input = if (downloadedFile != null) {
                     if (!downloadedFile.isFile || downloadedFile.length() == 0L) {
                         throw IOException("ملف التنزيل غير موجود أو فارغ.")
@@ -697,6 +707,7 @@ class MainActivity : AppCompatActivity() {
                     } ?: throw IOException("تعذر فتح الملف المختار")
                     localInput
                 }
+                inputPreparationMs += SystemClock.elapsedRealtime() - inputPreparationStartedAt
                 if (input.length() == 0L) throw IOException("الملف فارغ أو غير قابل للقراءة")
 
                 val durationSeconds = mediaDurationSeconds(input)
@@ -738,12 +749,14 @@ class MainActivity : AppCompatActivity() {
 
                     showStatus("تجهيز المقطع ${chunkIndex + 1} من $chunkCount — قراءة الصوت...")
                     ensureNotCancelled()
+                    val extractionStartedAt = SystemClock.elapsedRealtime()
                     runFfmpeg(
                         "-hide_banner -nostdin -loglevel error -y -threads 0 " +
                             "-ss ${formatSeconds(chunkStart)} -i ${quote(input.absolutePath)} " +
                             "-t ${formatSeconds(extractedDuration)} -vn -ac 2 -ar 44100 " +
                             "-f f32le -acodec pcm_f32le ${quote(raw.absolutePath)}"
                     )
+                    audioExtractionMs += SystemClock.elapsedRealtime() - extractionStartedAt
                     if (!raw.exists() || raw.length() < 4096L) {
                         throw IOException("تعذر استخراج الصوت من المقطع ${chunkIndex + 1}.")
                     }
@@ -762,12 +775,15 @@ class MainActivity : AppCompatActivity() {
                         shouldCancel = { cancelRequested.get() }
                     ).also { mdxProcessor = it; activeMdxProcessor = it }
                     ensureNotCancelled()
+                    val mdxStartedAt = SystemClock.elapsedRealtime()
                     processor.separate(raw, separatedRaw) { done, total ->
                         val fraction = if (total <= 0) 0f else done.toFloat() / total
                         val overall = ((chunkIndex + fraction) / chunkCount * 100).toInt()
                         showStatus("عزل 3_9662: $overall% — المقطع ${chunkIndex + 1} من $chunkCount (CPU)")
                     }
+                    mdxInferenceMs += SystemClock.elapsedRealtime() - mdxStartedAt
                     ensureNotCancelled()
+                    val postProcessStartedAt = SystemClock.elapsedRealtime()
                     runFfmpeg(
                         "-hide_banner -nostdin -loglevel error -y -f f32le -ar 44100 -ac 2 " +
                             "-i ${quote(separatedRaw.absolutePath)} -c:a pcm_s16le " +
@@ -811,6 +827,7 @@ class MainActivity : AppCompatActivity() {
                         throw IOException("تعذر تثبيت المقطع المعزول ${chunkIndex + 1} للاستئناف.")
                     }
                     appendConcatEntry(concatList, partFile)
+                    audioPostProcessingMs += SystemClock.elapsedRealtime() - postProcessStartedAt
                     segmentDir.deleteRecursively()
                     }
                 } finally {
@@ -836,6 +853,7 @@ class MainActivity : AppCompatActivity() {
                     safeBaseName + "_بدون_موسيقى." + if (audioOnly) "mp3" else "mp4"
                 )
                 showStatus("اكتملت المقاطع. جارٍ دمج الصوت النهائي وحفظ الملف...")
+                val finalMuxStartedAt = SystemClock.elapsedRealtime()
                 if (audioOnly) {
                     runFfmpeg(
                         "-hide_banner -nostdin -loglevel error -y " +
@@ -850,6 +868,7 @@ class MainActivity : AppCompatActivity() {
                             "-shortest -movflags +faststart ${quote(output.absolutePath)}"
                     )
                 }
+                finalMuxMs += SystemClock.elapsedRealtime() - finalMuxStartedAt
                 if (!output.exists() || output.length() == 0L) {
                     throw IOException("فشل إنشاء الملف النهائي")
                 }
@@ -860,7 +879,15 @@ class MainActivity : AppCompatActivity() {
                         .putString(remoteCacheKey, saved.toString()).apply()
                 }
                 completed = true
-                finish("اكتملت المعالجة وحُفظ الملف في مجلد PureVideo. لم يُحذف الملف الأصلي.")
+                val totalElapsedMs = SystemClock.elapsedRealtime() - totalStartedAt
+                val timingSummary = "\n\nتفاصيل الوقت:" +
+                    "\n• تجهيز الملف: ${formatElapsedTime(inputPreparationMs)}" +
+                    "\n• استخراج الصوت: ${formatElapsedTime(audioExtractionMs)}" +
+                    "\n• عزل MDX-Net: ${formatElapsedTime(mdxInferenceMs)}" +
+                    "\n• معالجة المقاطع: ${formatElapsedTime(audioPostProcessingMs)}" +
+                    "\n• الدمج والحفظ النهائي: ${formatElapsedTime(finalMuxMs)}" +
+                    "\n• الإجمالي: ${formatElapsedTime(totalElapsedMs)}"
+                finish("اكتملت المعالجة وحُفظ الملف في مجلد PureVideo. لم يُحذف الملف الأصلي.$timingSummary")
                 Log.i(TAG, "Saved processed media: $saved")
             } catch (error: Throwable) {
                 if (error is CancellationException || cancelRequested.get()) {
@@ -885,6 +912,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 stopKeepAliveService()
                 activeMdxProcessor = null
+                activeProcessingStartedAtMs = 0L
                 if (nextUri != null) {
                     runOnUiThread {
                         statusText.text = "اكتمل الملف الأول. جارٍ بدء معالجة الملف الثاني..."
@@ -1129,11 +1157,22 @@ class MainActivity : AppCompatActivity() {
     private fun quote(value: String): String =
         "\"${value.replace("\\", "\\\\").replace("\"", "\\\"")}\""
 
+    private fun formatElapsedTime(milliseconds: Long): String {
+        val totalSeconds = milliseconds.coerceAtLeast(0L) / 1000L
+        val hours = totalSeconds / 3600L
+        val minutes = (totalSeconds % 3600L) / 60L
+        val seconds = totalSeconds % 60L
+        return if (hours > 0) String.format(Locale.US, "%02d:%02d:%02d", hours, minutes, seconds)
+        else String.format(Locale.US, "%02d:%02d", minutes, seconds)
+    }
+
     private fun showStatus(message: String) {
-        if (processing.get()) {
-            ProcessingNotification.update(applicationContext, message)
-        }
-        runOnUiThread { if (!isFinishing && !isDestroyed) statusText.text = message }
+        val startedAt = activeProcessingStartedAtMs
+        val displayMessage = if (processing.get() && startedAt > 0L) {
+            "$message\nالوقت المنقضي: ${formatElapsedTime(SystemClock.elapsedRealtime() - startedAt)}"
+        } else message
+        if (processing.get()) ProcessingNotification.update(applicationContext, displayMessage)
+        runOnUiThread { if (!isFinishing && !isDestroyed) statusText.text = displayMessage }
     }
 
     private fun finish(message: String) {
