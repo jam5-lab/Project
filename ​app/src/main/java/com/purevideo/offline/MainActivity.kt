@@ -56,6 +56,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var inspectButton: Button
     private lateinit var linkProcessButton: Button
     private lateinit var updateButton: Button
+    private lateinit var remoteModeGroup: RadioGroup
+    private var selectedRemoteAudioOnly = false
     private val updateChecking = AtomicBoolean(false)
     private var updateReceiverRegistered = false
     private val updateDownloadReceiver = object : BroadcastReceiver() {
@@ -97,6 +99,20 @@ class MainActivity : AppCompatActivity() {
         inspectButton = findViewById(R.id.inspectUrlBtn)
         linkProcessButton = findViewById(R.id.processUrlBtn)
         updateButton = findViewById(R.id.checkUpdatesBtn)
+        remoteModeGroup = findViewById(R.id.remoteModeGroup)
+        remoteModeGroup.setOnCheckedChangeListener { _, checkedId ->
+            selectedRemoteAudioOnly = checkedId == R.id.remoteModeAudio
+            selectedFormatIds = emptyList()
+            inspectedUrl = null
+            qualitySpinner.adapter = ArrayAdapter(
+                this, android.R.layout.simple_spinner_dropdown_item, emptyList<String>()
+            )
+            statusText.text = if (selectedRemoteAudioOnly) {
+                "اختير تنزيل الصوت فقط. افحصي الرابط لعرض صيغ الصوت المتاحة."
+            } else {
+                "اختير تنزيل الفيديو. افحصي الرابط لعرض دقات الفيديو المتاحة."
+            }
+        }
 
         acceptSharedMedia(intent)
         acceptSharedLink(intent)
@@ -117,7 +133,6 @@ class MainActivity : AppCompatActivity() {
             processLocally(uri, modeGroup.checkedRadioButtonId == R.id.modeAudio)
         }
     }
-
     private fun acceptSharedMedia(incoming: Intent?) {
         if (incoming?.action != Intent.ACTION_SEND) return
         val sharedUri = incoming.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) ?: return
@@ -177,31 +192,53 @@ class MainActivity : AppCompatActivity() {
                 val formatsObject = info.callAttr("get", "formats")
                 val formats = formatsObject?.asList().orEmpty()
 
-                // Do not reject a URL based on a possibly incomplete codec-metadata
-                // view from the Python bridge. yt-dlp selects the actual audio stream
-                // during download; if none is available, its download error is shown.
-                val formatOptions = formats.mapNotNull { format ->
-                    val formatId = format.callAttr("get", "format_id")?.toString().orEmpty()
-                    val videoCodec = format.callAttr("get", "vcodec")?.toString().orEmpty()
-                    if (formatId.isBlank() || videoCodec.isBlank() ||
-                        videoCodec.equals("none", ignoreCase = true)
-                    ) {
-                        null
-                    } else {
-                        VideoFormatOption(
-                            formatId = formatId,
-                            extension = format.callAttr("get", "ext")?.toString()?.takeIf { it.isNotBlank() } ?: "unknown",
-                            width = format.callAttr("get", "width")?.toString()?.toIntOrNull() ?: 0,
-                            height = format.callAttr("get", "height")?.toString()?.toIntOrNull() ?: 0,
-                            fps = format.callAttr("get", "fps")?.toString()?.toDoubleOrNull() ?: 0.0,
-                            videoCodec = videoCodec,
-                            audioCodec = format.callAttr("get", "acodec")?.toString().orEmpty()
-                        )
+                val audioMode = selectedRemoteAudioOnly
+                val selectors: List<String>
+                val labels: List<String>
+                if (audioMode) {
+                    // Audio-only formats must have an audio codec and no video codec.
+                    val audioChoices = formats.mapNotNull { format ->
+                        val formatId = format.callAttr("get", "format_id")?.toString().orEmpty()
+                        val audioCodec = format.callAttr("get", "acodec")?.toString().orEmpty()
+                        val videoCodec = format.callAttr("get", "vcodec")?.toString().orEmpty()
+                        if (formatId.isBlank() || audioCodec.isBlank() ||
+                            audioCodec.equals("none", ignoreCase = true) ||
+                            videoCodec.isNotBlank() && !videoCodec.equals("none", ignoreCase = true)
+                        ) null else {
+                            val ext = format.callAttr("get", "ext")?.toString().orEmpty()
+                            val abr = format.callAttr("get", "abr")?.toString()?.toDoubleOrNull() ?: 0.0
+                            val language = format.callAttr("get", "language")?.toString().orEmpty()
+                            Triple(formatId, ext, abr to language)
+                        }
+                    }.distinctBy { it.first }.sortedByDescending { it.third.first }
+                    selectors = audioChoices.map { it.first }
+                    labels = audioChoices.map { choice ->
+                        val bitrate = if (choice.third.first > 0.0) " — ${choice.third.first.toInt()} kbps" else ""
+                        val language = choice.third.second.takeIf { it.isNotBlank() }?.let { " — $it" } ?: ""
+                        "${choice.second.uppercase(Locale.ROOT)}$bitrate$language"
                     }
+                } else {
+                    val formatOptions = formats.mapNotNull { format ->
+                        val formatId = format.callAttr("get", "format_id")?.toString().orEmpty()
+                        val videoCodec = format.callAttr("get", "vcodec")?.toString().orEmpty()
+                        if (formatId.isBlank() || videoCodec.isBlank() ||
+                            videoCodec.equals("none", ignoreCase = true)
+                        ) null else {
+                            VideoFormatOption(
+                                formatId = formatId,
+                                extension = format.callAttr("get", "ext")?.toString()?.takeIf { it.isNotBlank() } ?: "unknown",
+                                width = format.callAttr("get", "width")?.toString()?.toIntOrNull() ?: 0,
+                                height = format.callAttr("get", "height")?.toString()?.toIntOrNull() ?: 0,
+                                fps = format.callAttr("get", "fps")?.toString()?.toDoubleOrNull() ?: 0.0,
+                                videoCodec = videoCodec,
+                                audioCodec = format.callAttr("get", "acodec")?.toString().orEmpty()
+                            )
+                        }
+                    }
+                    val availableFormats = VideoFormatSelector.fromFormats(formatOptions)
+                    selectors = availableFormats.map { it.formatId }
+                    labels = availableFormats.map { it.label }
                 }
-                val availableFormats = VideoFormatSelector.fromFormats(formatOptions)
-                val selectors = availableFormats.map { it.formatId }
-                val labels = availableFormats.map { it.label }
                 val title = info.callAttr("get", "title")?.toString().orEmpty()
                 runOnUiThread {
                     selectedFormatIds = selectors
@@ -237,8 +274,7 @@ class MainActivity : AppCompatActivity() {
         }
         val selectedFormatId = selectedFormatIds.getOrNull(qualitySpinner.selectedItemPosition)
             ?: selectedFormatIds.first()
-        val remoteCacheKey = cacheKey("$video|$selectedFormatId")
-        if (hasProcessedRemoteOutput(remoteCacheKey)) return
+        val audioOnly = selectedRemoteAudioOnly\n        val remoteCacheKey = cacheKey("$video|${if (audioOnly) "audio" else "video"}|$selectedFormatId")        if (hasProcessedRemoteOutput(remoteCacheKey)) return
         if (!processing.compareAndSet(false, true)) return
         if (!startKeepAliveService()) {
             processing.set(false)
@@ -248,50 +284,64 @@ class MainActivity : AppCompatActivity() {
         linkProcessButton.isEnabled = false
         inspectButton.isEnabled = false
         startButton.isEnabled = false
-        statusText.text = "جارٍ تنزيل الفيديو إلى الهاتف..."
+        statusText.text = if (audioOnly) "جارٍ تنزيل الصوت فقط إلى الهاتف..." else "جارٍ تنزيل الفيديو إلى الهاتف..."
 
         worker.execute {
             var handedOffToLocalProcessing = false
             try {
                 initializeDownloader()
                 val downloadDir = File(cacheDir, "purevideo_download_$remoteCacheKey").apply { mkdirs() }
-                val videoFile = downloadYtDlpTrack(
-                    url = video,
-                    selector = selectedFormatId,
-                    directory = downloadDir,
-                    outputPrefix = "video",
-                    progressLabel = "تنزيل الفيديو"
-                )
-                val readyFile = if (hasMediaTrack(videoFile, "audio/")) {
-                    showStatus("اكتمل تنزيل الفيديو. جارٍ تجهيز العزل المحلي...")
-                    videoFile
-                } else {
-                    showStatus("الفيديو بلا مسار صوت. جارٍ تنزيل الصوت منفصلًا...")
-                    val audioFile = downloadYtDlpTrack(
+                val readyFile: File
+                if (audioOnly) {
+                    // Never fall back to a video-containing format in audio-only mode.
+                    readyFile = downloadYtDlpTrack(
                         url = video,
-                        selector = "bestaudio[ext=m4a]/bestaudio",
+                        selector = selectedFormatId,
                         directory = downloadDir,
                         outputPrefix = "audio",
-                        progressLabel = "تنزيل الصوت"
+                        progressLabel = "تنزيل الصوت فقط"
                     )
-                    if (!hasMediaTrack(audioFile, "audio/")) {
-                        throw IOException("لم يتضمن الملف الصوتي الذي نُزّل مسارًا صوتيًا صالحًا.")
+                    if (!hasMediaTrack(readyFile, "audio/") || hasMediaTrack(readyFile, "video/")) {
+                        throw IOException("الصيغة المختارة لم تنتج ملفًا صوتيًا خالصًا؛ أُوقف التنزيل بدل حفظ فيديو بالخطأ.")
                     }
-                    val merged = File(downloadDir, "merged.mp4")
-                    mergeDownloadedStreams(videoFile, audioFile, merged)
-                    if (!hasMediaTrack(merged, "video/") || !hasMediaTrack(merged, "audio/")) {
-                        throw IOException("فشل دمج مساري الفيديو والصوت؛ الملف الناتج لا يحتوي المسارين.")
+                } else {
+                    val videoFile = downloadYtDlpTrack(
+                        url = video,
+                        selector = selectedFormatId,
+                        directory = downloadDir,
+                        outputPrefix = "video",
+                        progressLabel = "تنزيل الفيديو"
+                    )
+                    readyFile = if (hasMediaTrack(videoFile, "audio/")) {
+                        videoFile
+                    } else {
+                        showStatus("الفيديو بلا مسار صوت. جارٍ تنزيل الصوت المرافق...")
+                        val audioFile = downloadYtDlpTrack(
+                            url = video,
+                            selector = "bestaudio[ext=m4a]/bestaudio",
+                            directory = downloadDir,
+                            outputPrefix = "audio",
+                            progressLabel = "تنزيل صوت الفيديو"
+                        )
+                        if (!hasMediaTrack(audioFile, "audio/") || hasMediaTrack(audioFile, "video/")) {
+                            throw IOException("تعذر الحصول على مسار صوت مستقل صالح للفيديو.")
+                        }
+                        val merged = File(downloadDir, "merged.mp4")
+                        mergeDownloadedStreams(videoFile, audioFile, merged)
+                        if (!hasMediaTrack(merged, "video/") || !hasMediaTrack(merged, "audio/")) {
+                            throw IOException("فشل دمج مساري الفيديو والصوت.")
+                        }
+                        merged
                     }
-                    merged
+                    if (!hasMediaTrack(readyFile, "video/") || !hasMediaTrack(readyFile, "audio/")) {
+                        throw IOException("ملف الفيديو لا يحتوي مساري الفيديو والصوت.")
+                    }
                 }
-                if (!hasMediaTrack(readyFile, "video/") || !hasMediaTrack(readyFile, "audio/")) {
-                    throw IOException("الملف الذي تم تنزيله لا يحتوي مساري فيديو وصوت معًا.")
-                }
-                showStatus("اكتمل التنزيل. سيبدأ العزل المحلي على دفعات قابلة للاستئناف...")
+                showStatus(if (audioOnly) "اكتمل تنزيل الصوت. سيبدأ عزل الموسيقى..." else "اكتمل تنزيل الفيديو. سيبدأ عزل الموسيقى...")
                 runOnUiThread {
                     processLocally(
                         sourceUri = null,
-                        audioOnly = false,
+                        audioOnly = audioOnly,
                         downloadedFile = readyFile,
                         alreadyProcessing = true,
                         remoteCacheKey = remoteCacheKey
@@ -357,8 +407,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         val log = StringBuilder()
-        var succeeded = false
-        var lastExitCode = -1
+        var succeeded = false        var lastExitCode = -1
         for (attempt in 0..1) {
             val response = YoutubeDL.execute(request) { progress, eta, line ->
                 synchronized(log) {
@@ -477,7 +526,6 @@ class MainActivity : AppCompatActivity() {
                     localInput
                 }
                 if (input.length() == 0L) throw IOException("الملف فارغ أو غير قابل للقراءة")
-
                 val durationSeconds = mediaDurationSeconds(input)
                 if (durationSeconds <= 0.0) {
                     throw IOException("تعذر قراءة مدة الملف؛ لا يمكن تقسيمه إلى مقاطع آمنة.")
@@ -597,8 +645,7 @@ class MainActivity : AppCompatActivity() {
                 val output = File(workDir, if (audioOnly) "PureVideo.mp3" else "PureVideo.mp4")
                 showStatus("اكتملت المقاطع. جارٍ دمج الصوت النهائي وحفظ الملف...")
                 if (audioOnly) {
-                    runFfmpeg(
-                        "-hide_banner -nostdin -loglevel error -y " +
+                    runFfmpeg(                        "-hide_banner -nostdin -loglevel error -y " +
                             "-f concat -safe 0 -i ${quote(concatList.absolutePath)} " +
                             "-map 0:a:0 -vn -c:a libmp3lame -b:a 192k ${quote(output.absolutePath)}"
                     )
@@ -717,8 +764,7 @@ class MainActivity : AppCompatActivity() {
         val collection = if (audioOnly) MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
             else MediaStore.Video.Media.EXTERNAL_CONTENT_URI
         val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, file.name)
-            put(MediaStore.MediaColumns.MIME_TYPE, if (audioOnly) "audio/mpeg" else "video/mp4")
+            put(MediaStore.MediaColumns.DISPLAY_NAME, file.name)            put(MediaStore.MediaColumns.MIME_TYPE, if (audioOnly) "audio/mpeg" else "video/mp4")
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 put(MediaStore.MediaColumns.RELATIVE_PATH,
                     if (audioOnly) "Music/PureVideo" else "Movies/PureVideo")
@@ -837,8 +883,7 @@ class MainActivity : AppCompatActivity() {
                 connection.connectTimeout = 15000
                 connection.readTimeout = 20000
                 connection.setRequestProperty("Accept", "application/vnd.github+json")
-                connection.setRequestProperty("User-Agent", "PureVideo-Android")
-                try {
+                connection.setRequestProperty("User-Agent", "PureVideo-Android")                try {
                     if (connection.responseCode !in 200..299) {
                         throw IOException("تعذر الوصول إلى خدمة التحديثات")
                     }
@@ -957,8 +1002,7 @@ class MainActivity : AppCompatActivity() {
         val apkFile = File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), UPDATE_APK_NAME)
         try {
             if (!apkFile.isFile || apkFile.length() < 1_000_000L) {
-                throw IOException("ملف التحديث غير مكتمل")
-            }
+                throw IOException("ملف التحديث غير مكتمل")            }
             val archive = packageManager.getPackageArchiveInfo(
                 apkFile.absolutePath, PackageManager.GET_SIGNING_CERTIFICATES
             ) ?: throw IOException("ملف APK غير صالح أو تالف")
