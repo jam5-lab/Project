@@ -493,7 +493,7 @@ class MainActivity : AppCompatActivity() {
             if (succeeded || stopClientFallback) break
             for (attempt in 0..1) {
                 val request = YoutubeDLRequest(url).apply {
-                    setOutputTemplate(File(directory, "$outputPrefix.%(ext)s").absolutePath)
+                    addOption("-o", File(directory, "$outputPrefix.%(ext)s").absolutePath)
                     addOption("--no-playlist")
                     addOption("--no-mtime")
                     addOption("--no-warnings")
