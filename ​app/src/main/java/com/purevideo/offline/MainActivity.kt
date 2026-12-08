@@ -322,6 +322,7 @@ class MainActivity : AppCompatActivity() {
         startButton.isEnabled = false
         cancelButton.visibility = View.VISIBLE
         cancelButton.isEnabled = true
+        cancelButton.text = "إيقاف التنزيل"
         statusText.text = if (audioOnly) "جارٍ تنزيل الصوت فقط إلى الهاتف..." else "جارٍ تنزيل الفيديو إلى الهاتف..."
 
         worker.execute {
@@ -674,6 +675,7 @@ class MainActivity : AppCompatActivity() {
         startButton.isEnabled = false
         cancelButton.visibility = View.VISIBLE
         cancelButton.isEnabled = true
+        cancelButton.text = "إيقاف العزل"
         statusText.text = "جاري تجهيز محرك العزل المحلي..."
 
         worker.execute {
@@ -1143,7 +1145,7 @@ class MainActivity : AppCompatActivity() {
                 linkProcessButton.isEnabled = true
                 cancelButton.visibility = View.GONE
                 cancelButton.isEnabled = true
-                cancelButton.text = "إيقاف العزل"
+                cancelButton.text = "إيقاف العملية"
                 statusText.text = message
             }
         }
