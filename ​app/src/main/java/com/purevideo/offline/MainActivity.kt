@@ -474,58 +474,101 @@ class MainActivity : AppCompatActivity() {
             return existing
         }
 
-        val request = YoutubeDLRequest(url).apply {
-            setOutputTemplate(File(directory, "$outputPrefix.%(ext)s").absolutePath)
-            addOption("--no-playlist")
-            addOption("--no-mtime")
-            addOption("--no-warnings")
-            addOption("--continue")
-            addOption("--retries", "5")
-            addOption("--fragment-retries", "8")
-            addOption("--file-access-retries", "3")
-            addOption("--extractor-retries", "3")
-            addOption("--socket-timeout", "60")
-            addOption("--concurrent-fragments", "3")
-            // Keep yt-dlp's default YouTube client selection in sync with inspection.
-            addOption("-f", selector)
+        // YouTube may return HTTP 403 for adaptive audio streams when a player
+        // client requires a PO Token that is unavailable in this embedded runtime.
+        // Try yt-dlp defaults first, then clients documented not to require GVS PO Tokens.
+        // Other websites keep the original default-client behavior.
+        val clientProfiles: List<String?> = if (isYouTubeUrl(url)) {
+            listOf(null, "tv", "android_vr")
+        } else {
+            listOf(null)
         }
-
         val log = StringBuilder()
         var succeeded = false
         var lastExitCode = -1
-        for (attempt in 0..1) {
-            val response = YoutubeDL.execute(request) { progress, eta, line ->
-                synchronized(log) {
-                    log.append(line).append('\n')
-                    if (log.length > 8000) log.delete(0, log.length - 8000)
-                }
-                showStatus("$progressLabel: ${progress.toInt()}% — ${line.take(100)}")
-            }
-            lastExitCode = response.exitCode
-            if (lastExitCode == 0) {
-                succeeded = true
-                break
-            }
-            val details = synchronized(log) { log.toString().takeLast(2500) }
-            val isForbidden = Regex("(?i)(HTTP Error 403|\\b403\\b|Forbidden)").containsMatchIn(details)
-            if (attempt == 0 && isForbidden) {
-                // A signed media URL or byte-range resume may have gone stale.
-                // Remove only this track's incomplete files before a fresh extraction.
-                directory.listFiles()
-                    ?.filter {
-                        it.isFile && it.name.startsWith("$outputPrefix.") &&
-                            (it.name.endsWith(".part") || it.name.endsWith(".ytdl"))
+        var lastFailureWasForbidden = false
+        var stopClientFallback = false
+
+        for (clientProfile in clientProfiles) {
+            if (succeeded || stopClientFallback) break
+            for (attempt in 0..1) {
+                val request = YoutubeDLRequest(url).apply {
+                    setOutputTemplate(File(directory, "$outputPrefix.%(ext)s").absolutePath)
+                    addOption("--no-playlist")
+                    addOption("--no-mtime")
+                    addOption("--no-warnings")
+                    addOption("--continue")
+                    addOption("--retries", "5")
+                    addOption("--fragment-retries", "8")
+                    addOption("--file-access-retries", "3")
+                    addOption("--extractor-retries", "3")
+                    addOption("--socket-timeout", "60")
+                    addOption("--concurrent-fragments", "3")
+                    if (clientProfile != null) {
+                        addOption("--extractor-args", "youtube:player_client=$clientProfile")
                     }
-                    ?.forEach { it.delete() }
-                showStatus("$progressLabel: رفض المصدر طلب التنزيل؛ حُذف الجزء غير المكتمل وستتم إعادة استخراج الرابط مرة واحدة...")
-                Thread.sleep(1500)
-            } else {
+                    addOption("-f", selector)
+                }
+
+                val attemptLog = StringBuilder()
+                val response = YoutubeDL.execute(request) { progress, eta, line ->
+                    synchronized(attemptLog) {
+                        attemptLog.append(line).append('\n')
+                        if (attemptLog.length > 5000) attemptLog.delete(0, attemptLog.length - 5000)
+                    }
+                    showStatus("$progressLabel: ${progress.toInt()}% — ${line.take(100)}")
+                }
+                lastExitCode = response.exitCode
+                val details = synchronized(attemptLog) { attemptLog.toString() }
+                synchronized(log) {
+                    log.append(
+                        "[client=${clientProfile ?: "default"}, attempt=${attempt + 1}]\n"
+                    ).append(details).append('\n')
+                    if (log.length > 12000) log.delete(0, log.length - 12000)
+                }
+
+                if (lastExitCode == 0) {
+                    succeeded = true
+                    break
+                }
+
+                lastFailureWasForbidden =
+                    Regex("(?i)(HTTP Error 403|\\b403\\b|Forbidden)").containsMatchIn(details)
+                if (!lastFailureWasForbidden) {
+                    stopClientFallback = true
+                    break
+                }
+                if (attempt == 0 && lastFailureWasForbidden) {
+                    // Discard only stale partial bytes for this output before re-extracting.
+                    directory.listFiles()
+                        ?.filter {
+                            it.isFile && it.name.startsWith("$outputPrefix.") &&
+                                (it.name.endsWith(".part") || it.name.endsWith(".ytdl"))
+                        }
+                        ?.forEach { it.delete() }
+                    showStatus(
+                        "$progressLabel: رفض المصدر طلب التنزيل؛ ستتم إعادة استخراج الرابط ببيانات جديدة..."
+                    )
+                    Thread.sleep(1200)
+                    continue
+                }
+
+                if (lastFailureWasForbidden && clientProfile != clientProfiles.last()) {
+                    showStatus(
+                        "$progressLabel: رفض خادم الوسائط المسار الحالي (403). جارٍ تجربة مشغّل YouTube بديل..."
+                    )
+                }
                 break
             }
         }
         if (!succeeded) {
-            val details = synchronized(log) { log.toString().takeLast(1800) }
-            throw IOException("فشل yt-dlp في $progressLabel (رمز $lastExitCode). $details")
+            val details = synchronized(log) { log.toString().takeLast(2500) }
+            val reason = if (lastFailureWasForbidden) {
+                "رفض خادم الوسائط كل مسارات التنزيل المتاحة (HTTP 403)"
+            } else {
+                "رمز $lastExitCode"
+            }
+            throw IOException("فشل yt-dlp في $progressLabel ($reason). $details")
         }
 
         return directory.listFiles()
