@@ -827,7 +827,7 @@ class MainActivity : AppCompatActivity() {
                 val safeBaseName = sourceName
                     .substringAfterLast('/')
                     .substringBeforeLast('.', sourceName)
-                    .replace(Regex("[\\\\/:*?\\"<>|]"), "_")
+                    .replace(Regex("""[\\/:*?"<>|]"""), "_")
                     .trim()
                     .ifBlank { "PureVideo" }
                 val output = File(
