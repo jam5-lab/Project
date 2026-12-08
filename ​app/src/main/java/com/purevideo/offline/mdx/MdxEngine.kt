@@ -13,6 +13,9 @@ import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import java.security.MessageDigest
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
+import kotlin.coroutines.coroutineContext
 
 /**
  * CPU-only MDX-Net 3_9662 runner. The model is downloaded once, verified, and kept
@@ -39,9 +42,11 @@ object MdxEngine {
      */
     class Processor(
         context: Context,
-        modelProgress: (Long, Long) -> Unit = { _, _ -> }
+        modelProgress: (Long, Long) -> Unit = { _, _ -> },
+        private val shouldCancel: () -> Boolean = { false }
     ) : AutoCloseable {
-        private val ortModel = CpuOrtSpectrogramModel(ensureModel(context, modelProgress))
+        @Volatile private var activeJob: Job? = null
+        private val ortModel = CpuOrtSpectrogramModel(ensureModel(context, modelProgress, shouldCancel))
 
         fun separate(
             inputF32: File,
@@ -55,17 +60,26 @@ object MdxEngine {
                         ortModel
                     )
                     runBlocking {
-                        separator.demix(source, COMPENSATE, PrimarySink { _, left, right, count ->
+                        activeJob = coroutineContext[Job]
+                        try {
+                            separator.demix(source, COMPENSATE, PrimarySink { _, left, right, count ->
                             // The model's input is compensated; restore the original level.
                             for (i in 0 until count) {
                                 left[i] /= COMPENSATE
                                 right[i] /= COMPENSATE
                             }
                             writer.write(left, right, 0, count)
-                        }) { done, total -> progress(done, total) }
+                            }) { done, total -> progress(done, total) }
+                        } finally {
+                            activeJob = null
+                        }
                     }
                 }
             }
+        }
+
+        fun cancel() {
+            activeJob?.cancel(CancellationException("Processing cancelled by user"))
         }
 
         override fun close() {
@@ -90,7 +104,11 @@ object MdxEngine {
      * Reuses a verified cached model. Partial downloads are retained and resumed with
      * HTTP Range when the server supports it; a full response safely replaces the part.
      */
-    private fun ensureModel(context: Context, progress: (Long, Long) -> Unit): File {
+    private fun ensureModel(
+        context: Context,
+        progress: (Long, Long) -> Unit,
+        shouldCancel: () -> Boolean
+    ): File {
         val dir = File(context.filesDir, "models").apply { mkdirs() }
         val target = File(dir, MODEL_NAME)
         if (isValidModel(target)) return target
@@ -100,6 +118,7 @@ object MdxEngine {
         var lastError: Exception? = null
 
         for (attempt in 1..MODEL_MAX_ATTEMPTS) {
+            if (shouldCancel()) throw CancellationException("Model download cancelled")
             var connection: HttpURLConnection? = null
             try {
                 var existingBytes = if (part.isFile) part.length() else 0L
@@ -158,6 +177,7 @@ object MdxEngine {
                         val buffer = ByteArray(128 * 1024)
                         var downloaded = initialBytes
                         while (true) {
+                            if (shouldCancel()) throw CancellationException("Model download cancelled")
                             val count = input.read(buffer)
                             if (count < 0) break
                             output.write(buffer, 0, count)
@@ -184,6 +204,8 @@ object MdxEngine {
                 }
                 progress(MODEL_SIZE, MODEL_SIZE)
                 return target
+            } catch (error: CancellationException) {
+                throw error
             } catch (error: Exception) {
                 lastError = error
                 if (attempt < MODEL_MAX_ATTEMPTS) {
