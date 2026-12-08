@@ -487,9 +487,10 @@ class MainActivity : AppCompatActivity() {
         var succeeded = false
         var lastExitCode = -1
         var lastFailureWasForbidden = false
+        var stopClientFallback = false
 
         for (clientProfile in clientProfiles) {
-            if (succeeded) break
+            if (succeeded || stopClientFallback) break
             for (attempt in 0..1) {
                 val request = YoutubeDLRequest(url).apply {
                     setOutputTemplate(File(directory, "$outputPrefix.%(ext)s").absolutePath)
@@ -533,6 +534,10 @@ class MainActivity : AppCompatActivity() {
 
                 lastFailureWasForbidden =
                     Regex("(?i)(HTTP Error 403|\\b403\\b|Forbidden)").containsMatchIn(details)
+                if (!lastFailureWasForbidden) {
+                    stopClientFallback = true
+                    break
+                }
                 if (attempt == 0 && lastFailureWasForbidden) {
                     // Discard only stale partial bytes for this output before re-extracting.
                     directory.listFiles()
