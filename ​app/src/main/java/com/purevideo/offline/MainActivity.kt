@@ -516,6 +516,7 @@ class MainActivity : AppCompatActivity() {
                     addOption("-o", File(directory, "$outputPrefix.%(ext)s").absolutePath)
                     addOption("--no-playlist")
                     addOption("--no-mtime")
+                    addOption("--write-info-json")
                     addOption("--no-warnings")
                     addOption("--continue")
                     addOption("--retries", "5")
@@ -820,9 +821,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 ensureNotCancelled()
                 val sourceName = sourceUri?.let { getSourceDisplayName(it) }
-                    ?: downloadedFile?.nameWithoutExtension?.takeUnless {
-                        it in setOf("video", "audio", "video_combined", "audio_source", "merged")
-                    }
+                    ?: downloadedFile?.let { getDownloadedSourceDisplayName(it) }
                     ?: "PureVideo"
                 val safeBaseName = sourceName
                     .substringAfterLast('/')
@@ -1005,6 +1004,20 @@ class MainActivity : AppCompatActivity() {
         } catch (_: Exception) {
             "PureVideo"
         }
+    }
+
+    private fun getDownloadedSourceDisplayName(file: File): String {
+        val infoFile = File(file.parentFile, file.nameWithoutExtension + ".info.json")
+        return try {
+            if (infoFile.isFile) {
+                JSONObject(infoFile.readText()).optString("title").takeIf { it.isNotBlank() }
+            } else null
+        } catch (error: Exception) {
+            Log.w(TAG, "Could not read downloaded media title", error)
+            null
+        } ?: file.nameWithoutExtension.takeUnless {
+            it in setOf("video", "audio", "video_combined", "audio_source", "merged")
+        } ?: "PureVideo"
     }
 
     private fun uniqueMediaDisplayName(collection: Uri, desiredName: String): String {
