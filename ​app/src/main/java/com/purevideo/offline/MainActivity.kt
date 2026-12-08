@@ -474,12 +474,11 @@ class MainActivity : AppCompatActivity() {
             return existing
         }
 
-        // YouTube may return HTTP 403 for adaptive audio streams when a player
-        // client requires a PO Token that is unavailable in this embedded runtime.
-        // Try yt-dlp defaults first, then clients documented not to require GVS PO Tokens.
-        // Other websites keep the original default-client behavior.
+        // YouTube's player policies changed: android_vr began returning 403 for
+        // all formats in August 2026. Try yt-dlp's current defaults, then Android,
+        // then TV as a last fallback. Other websites keep default behavior.
         val clientProfiles: List<String?> = if (isYouTubeUrl(url)) {
-            listOf(null, "tv", "android_vr")
+            listOf(null, "android", "tv")
         } else {
             listOf(null)
         }
@@ -507,7 +506,15 @@ class MainActivity : AppCompatActivity() {
                     if (clientProfile != null) {
                         addOption("--extractor-args", "youtube:player_client=$clientProfile")
                     }
-                    addOption("-f", selector)
+                    // Format IDs are client-specific. If a separate audio stream is
+                    // rejected, reselect the best audio stream for the alternate client
+                    // instead of reusing an ID extracted from the default client.
+                    val profileSelector = if (clientProfile != null && expectedMime == "audio/") {
+                        "bestaudio"
+                    } else {
+                        selector
+                    }
+                    addOption("-f", profileSelector)
                 }
 
                 val attemptLog = StringBuilder()
