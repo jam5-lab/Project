@@ -15,6 +15,7 @@ import android.os.Environment
 import android.os.PowerManager
 import android.provider.Settings
 import android.provider.MediaStore
+import android.provider.OpenableColumns
 import android.content.pm.PackageManager
 import android.Manifest
 import android.util.Log
@@ -818,7 +819,21 @@ class MainActivity : AppCompatActivity() {
                     throw IOException("لم تُنشأ مقاطع صوتية صالحة للدمج.")
                 }
                 ensureNotCancelled()
-                val output = File(workDir, if (audioOnly) "PureVideo.mp3" else "PureVideo.mp4")
+                val sourceName = sourceUri?.let { getSourceDisplayName(it) }
+                    ?: downloadedFile?.nameWithoutExtension?.takeUnless {
+                        it in setOf("video", "audio", "video_combined", "audio_source", "merged")
+                    }
+                    ?: "PureVideo"
+                val safeBaseName = sourceName
+                    .substringAfterLast('/')
+                    .substringBeforeLast('.', sourceName)
+                    .replace(Regex("[\\\\/:*?\\"<>|]"), "_")
+                    .trim()
+                    .ifBlank { "PureVideo" }
+                val output = File(
+                    workDir,
+                    safeBaseName + "_بدون_موسيقى." + if (audioOnly) "mp3" else "mp4"
+                )
                 showStatus("اكتملت المقاطع. جارٍ دمج الصوت النهائي وحفظ الملف...")
                 if (audioOnly) {
                     runFfmpeg(
@@ -954,7 +969,7 @@ class MainActivity : AppCompatActivity() {
             Log.w(TAG, "Could not stop yt-dlp process", error)
         }
         try {
-            FFmpegKit.cancelAll()
+            FFmpegKit.cancel()
         } catch (error: Exception) {
             Log.w(TAG, "Could not cancel FFmpeg sessions", error)
         }
@@ -979,11 +994,44 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun getSourceDisplayName(uri: Uri): String {
+        return try {
+            contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (index >= 0) cursor.getString(index)?.takeIf { it.isNotBlank() } else null
+                } else null
+            } ?: "PureVideo"
+        } catch (_: Exception) {
+            "PureVideo"
+        }
+    }
+
+    private fun uniqueMediaDisplayName(collection: Uri, desiredName: String): String {
+        val dot = desiredName.lastIndexOf('.')
+        val base = if (dot > 0) desiredName.substring(0, dot) else desiredName
+        val extension = if (dot > 0) desiredName.substring(dot) else ""
+        var candidate = desiredName
+        var suffix = 2
+        while (true) {
+            val exists = contentResolver.query(
+                collection,
+                arrayOf(MediaStore.MediaColumns._ID),
+                "${MediaStore.MediaColumns.DISPLAY_NAME} = ?",
+                arrayOf(candidate),
+                null
+            )?.use { it.moveToFirst() } ?: false
+            if (!exists) return candidate
+            candidate = "${base} (${suffix})${extension}"
+            suffix++
+        }
+    }
+
     private fun saveToMediaLibrary(file: File, audioOnly: Boolean): Uri {
         val collection = if (audioOnly) MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
             else MediaStore.Video.Media.EXTERNAL_CONTENT_URI
         val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, file.name)
+            put(MediaStore.MediaColumns.DISPLAY_NAME, uniqueMediaDisplayName(collection, file.name))
             put(MediaStore.MediaColumns.MIME_TYPE, if (audioOnly) "audio/mpeg" else "video/mp4")
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 put(MediaStore.MediaColumns.RELATIVE_PATH,
