@@ -51,7 +51,6 @@ class MainActivity : AppCompatActivity() {
     private var selectedUri: Uri? = null
     private var selectedUris: List<Uri> = emptyList()
     private val pendingLocalUris = mutableListOf<Uri>()
-    private var batchAudioOnly = false
     private lateinit var statusText: TextView
     private lateinit var startButton: Button
     private lateinit var linkInput: EditText
@@ -117,7 +116,8 @@ class MainActivity : AppCompatActivity() {
                 this, android.R.layout.simple_spinner_dropdown_item, emptyList<String>()
             )
             statusText.text = if (selectedRemoteAudioOnly) {
-                "اختير تنزيل الصوت فقط. افحصي الرابط لعرض صيغ الصوت المتاحة."            } else {
+                "اختير تنزيل الصوت فقط. افحصي الرابط لعرض صيغ الصوت المتاحة."
+            } else {
                 "اختير تنزيل الفيديو. افحصي الرابط لعرض دقات الفيديو المتاحة."
             }
         }
@@ -125,7 +125,8 @@ class MainActivity : AppCompatActivity() {
         acceptSharedMedia(intent)
         acceptSharedLink(intent)
         inspectButton.setOnClickListener { inspectRemoteUrl() }
-        linkProcessButton.setOnClickListener { processRemoteUrl() }        updateButton.setOnClickListener { checkForUpdates(showUpToDate = true) }
+        linkProcessButton.setOnClickListener { processRemoteUrl() }
+        updateButton.setOnClickListener { checkForUpdates(showUpToDate = true) }
         checkForUpdates(showUpToDate = false)
 
         selectButton.setOnClickListener {
@@ -139,10 +140,11 @@ class MainActivity : AppCompatActivity() {
             }
             pendingLocalUris.clear()
             pendingLocalUris.addAll(files.drop(1).take(1))
-            batchAudioOnly = modeGroup.checkedRadioButtonId == R.id.modeAudio
-            processLocally(files.first(), batchAudioOnly)
+            val audioOnly = modeGroup.checkedRadioButtonId == R.id.modeAudio
+            processLocally(files.first(), audioOnly)
         }
     }
+
     private fun acceptSharedMedia(incoming: Intent?) {
         if (incoming?.action != Intent.ACTION_SEND) return
         val sharedUri = incoming.getParcelableExtra<Uri>(Intent.EXTRA_STREAM) ?: return
@@ -207,19 +209,21 @@ class MainActivity : AppCompatActivity() {
                 val selectors: List<String>
                 val labels: List<String>
                 if (audioMode) {
-                    // Audio-only formats must have an audio codec and no video codec.
+                    // Only expose formats with audio and without a video codec.
                     val audioChoices = formats.mapNotNull { format ->
                         val formatId = format.callAttr("get", "format_id")?.toString().orEmpty()
                         val audioCodec = format.callAttr("get", "acodec")?.toString().orEmpty()
                         val videoCodec = format.callAttr("get", "vcodec")?.toString().orEmpty()
                         if (formatId.isBlank() || audioCodec.isBlank() ||
                             audioCodec.equals("none", ignoreCase = true) ||
-                            videoCodec.isNotBlank() && !videoCodec.equals("none", ignoreCase = true)
-                        ) null else {
-                            val ext = format.callAttr("get", "ext")?.toString().orEmpty()
-                            val abr = format.callAttr("get", "abr")?.toString()?.toDoubleOrNull() ?: 0.0
+                            (videoCodec.isNotBlank() && !videoCodec.equals("none", ignoreCase = true))
+                        ) {
+                            null
+                        } else {
+                            val extension = format.callAttr("get", "ext")?.toString().orEmpty()
+                            val bitrate = format.callAttr("get", "abr")?.toString()?.toDoubleOrNull() ?: 0.0
                             val language = format.callAttr("get", "language")?.toString().orEmpty()
-                            Triple(formatId, ext, abr to language)
+                            Triple(formatId, extension, bitrate to language)
                         }
                     }.distinctBy { it.first }.sortedByDescending { it.third.first }
                     selectors = audioChoices.map { it.first }
@@ -234,9 +238,12 @@ class MainActivity : AppCompatActivity() {
                         val videoCodec = format.callAttr("get", "vcodec")?.toString().orEmpty()
                         if (formatId.isBlank() || videoCodec.isBlank() ||
                             videoCodec.equals("none", ignoreCase = true)
-                        ) null else {
+                        ) {
+                            null
+                        } else {
                             VideoFormatOption(
-                                formatId = formatId,                                extension = format.callAttr("get", "ext")?.toString()?.takeIf { it.isNotBlank() } ?: "unknown",
+                                formatId = formatId,
+                                extension = format.callAttr("get", "ext")?.toString()?.takeIf { it.isNotBlank() } ?: "unknown",
                                 width = format.callAttr("get", "width")?.toString()?.toIntOrNull() ?: 0,
                                 height = format.callAttr("get", "height")?.toString()?.toIntOrNull() ?: 0,
                                 fps = format.callAttr("get", "fps")?.toString()?.toDoubleOrNull() ?: 0.0,
@@ -307,7 +314,7 @@ class MainActivity : AppCompatActivity() {
                 val downloadDir = File(cacheDir, "purevideo_download_$remoteCacheKey").apply { mkdirs() }
                 val readyFile: File
                 if (audioOnly) {
-                    // Never fall back to a video-containing format in audio-only mode.
+                    // Strict audio-only selection: never silently fall back to video.
                     readyFile = downloadYtDlpTrack(
                         url = video,
                         selector = selectedFormatId,
@@ -360,7 +367,8 @@ class MainActivity : AppCompatActivity() {
                         alreadyProcessing = true,
                         remoteCacheKey = remoteCacheKey
                     )
-                }                handedOffToLocalProcessing = true
+                }
+                handedOffToLocalProcessing = true
             } catch (error: Exception) {
                 finish(
                     "تعذر تنزيل الرابط على الهاتف: ${error.message ?: "خطأ غير معروف"}. " +
@@ -370,7 +378,8 @@ class MainActivity : AppCompatActivity() {
                 if (!handedOffToLocalProcessing) {
                     stopKeepAliveService()
                     runOnUiThread {
-                        linkProcessButton.isEnabled = true                        inspectButton.isEnabled = true
+                        linkProcessButton.isEnabled = true
+                        inspectButton.isEnabled = true
                         startButton.isEnabled = true
                     }
                 }
@@ -419,7 +428,8 @@ class MainActivity : AppCompatActivity() {
         }
 
         val log = StringBuilder()
-        var succeeded = false        var lastExitCode = -1
+        var succeeded = false
+        var lastExitCode = -1
         for (attempt in 0..1) {
             val response = YoutubeDL.execute(request) { progress, eta, line ->
                 synchronized(log) {
@@ -479,7 +489,8 @@ class MainActivity : AppCompatActivity() {
      */
     private fun mergeDownloadedStreams(video: File, audio: File, output: File) {
         val inputs = "-i ${quote(video.absolutePath)} -i ${quote(audio.absolutePath)} "
-        val copyCommand = "-hide_banner -nostdin -loglevel error -y " + inputs +            "-map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -b:a 192k " +
+        val copyCommand = "-hide_banner -nostdin -loglevel error -y " + inputs +
+            "-map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -b:a 192k " +
             "-movflags +faststart ${quote(output.absolutePath)}"
         try {
             runFfmpeg(copyCommand)
@@ -488,7 +499,8 @@ class MainActivity : AppCompatActivity() {
             val compatibleCommand = "-hide_banner -nostdin -loglevel error -y " + inputs +
                 "-map 0:v:0 -map 1:a:0 -c:v libx264 -preset ultrafast -crf 18 " +
                 "-pix_fmt yuv420p -c:a aac -b:a 192k -movflags +faststart " +
-                quote(output.absolutePath)            try {
+                quote(output.absolutePath)
+            try {
                 runFfmpeg(compatibleCommand)
             } catch (encodeError: Exception) {
                 throw IOException(
@@ -536,6 +548,7 @@ class MainActivity : AppCompatActivity() {
                     localInput
                 }
                 if (input.length() == 0L) throw IOException("الملف فارغ أو غير قابل للقراءة")
+
                 val durationSeconds = mediaDurationSeconds(input)
                 if (durationSeconds <= 0.0) {
                     throw IOException("تعذر قراءة مدة الملف؛ لا يمكن تقسيمه إلى مقاطع آمنة.")
@@ -598,7 +611,8 @@ class MainActivity : AppCompatActivity() {
                     processor.separate(raw, separatedRaw) { done, total ->
                         val fraction = if (total <= 0) 0f else done.toFloat() / total
                         val overall = ((chunkIndex + fraction) / chunkCount * 100).toInt()
-                        showStatus("عزل 3_9662: $overall% — المقطع ${chunkIndex + 1} من $chunkCount (CPU)")                    }
+                        showStatus("عزل 3_9662: $overall% — المقطع ${chunkIndex + 1} من $chunkCount (CPU)")
+                    }
                     runFfmpeg(
                         "-hide_banner -nostdin -loglevel error -y -f f32le -ar 44100 -ac 2 " +
                             "-i ${quote(separatedRaw.absolutePath)} -c:a pcm_s16le " +
@@ -606,7 +620,8 @@ class MainActivity : AppCompatActivity() {
                     )
 
                     val vocals = File(stems, "vocals.wav")
-                    val ambience = File(stems, "other.wav")                    if (!vocals.isFile || vocals.length() == 0L) {
+                    val ambience = File(stems, "other.wav")
+                    if (!vocals.isFile || vocals.length() == 0L) {
                         throw IOException("لم ينتج محرك العزل مسار الصوت البشري في المقطع ${chunkIndex + 1}.")
                     }
                     val temporaryPart = File(
@@ -653,7 +668,8 @@ class MainActivity : AppCompatActivity() {
                 val output = File(workDir, if (audioOnly) "PureVideo.mp3" else "PureVideo.mp4")
                 showStatus("اكتملت المقاطع. جارٍ دمج الصوت النهائي وحفظ الملف...")
                 if (audioOnly) {
-                    runFfmpeg(                        "-hide_banner -nostdin -loglevel error -y " +
+                    runFfmpeg(
+                        "-hide_banner -nostdin -loglevel error -y " +
                             "-f concat -safe 0 -i ${quote(concatList.absolutePath)} " +
                             "-map 0:a:0 -vn -c:a libmp3lame -b:a 192k ${quote(output.absolutePath)}"
                     )
@@ -717,7 +733,8 @@ class MainActivity : AppCompatActivity() {
                 .setAction(ProcessingKeepAliveService.ACTION_START)
             ContextCompat.startForegroundService(this, serviceIntent)
             true
-        } catch (error: Exception) {            statusText.text =
+        } catch (error: Exception) {
+            statusText.text =
                 "تعذر تشغيل خدمة حماية العزل في الخلفية: ${error.message ?: "خطأ غير معروف"}"
             false
         }
@@ -736,7 +753,8 @@ class MainActivity : AppCompatActivity() {
         if (preferences.getBoolean("battery_exemption_prompt_shown", false)) return
         preferences.edit().putBoolean("battery_exemption_prompt_shown", true).apply()
 
-        AlertDialog.Builder(this)            .setTitle("السماح باستمرار العزل")
+        AlertDialog.Builder(this)
+            .setTitle("السماح باستمرار العزل")
             .setMessage(
                 "قد يوقف Android أو وضع توفير الطاقة المعالجة الطويلة عند إغلاق الشاشة. " +
                     "يمكن السماح لـ PureVideo بالعمل دون تحسينات البطارية أثناء العزل. " +
@@ -782,7 +800,8 @@ class MainActivity : AppCompatActivity() {
         val collection = if (audioOnly) MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
             else MediaStore.Video.Media.EXTERNAL_CONTENT_URI
         val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, file.name)            put(MediaStore.MediaColumns.MIME_TYPE, if (audioOnly) "audio/mpeg" else "video/mp4")
+            put(MediaStore.MediaColumns.DISPLAY_NAME, file.name)
+            put(MediaStore.MediaColumns.MIME_TYPE, if (audioOnly) "audio/mpeg" else "video/mp4")
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 put(MediaStore.MediaColumns.RELATIVE_PATH,
                     if (audioOnly) "Music/PureVideo" else "Movies/PureVideo")
@@ -836,7 +855,8 @@ class MainActivity : AppCompatActivity() {
             var anyDurationUs = 0L
             for (index in 0 until extractor.trackCount) {
                 val format = extractor.getTrackFormat(index)
-                if (!format.containsKey(MediaFormat.KEY_DURATION)) continue                val durationUs = format.getLong(MediaFormat.KEY_DURATION)
+                if (!format.containsKey(MediaFormat.KEY_DURATION)) continue
+                val durationUs = format.getLong(MediaFormat.KEY_DURATION)
                 if (durationUs > anyDurationUs) anyDurationUs = durationUs
                 val mime = format.getString(MediaFormat.KEY_MIME).orEmpty()
                 if (mime.startsWith("audio/", ignoreCase = true) && durationUs > audioDurationUs) {
@@ -854,7 +874,8 @@ class MainActivity : AppCompatActivity() {
         String.format(Locale.US, "%.6f", seconds.coerceAtLeast(0.0))
 
     private fun appendConcatEntry(listFile: File, mediaFile: File) {
-        val escapedPath = mediaFile.absolutePath            .replace("\\", "\\\\")
+        val escapedPath = mediaFile.absolutePath
+            .replace("\\", "\\\\")
             .replace("'", "'\\''")
         listFile.appendText("file '$escapedPath'\n", Charsets.UTF_8)
     }
@@ -899,7 +920,8 @@ class MainActivity : AppCompatActivity() {
                 connection.connectTimeout = 15000
                 connection.readTimeout = 20000
                 connection.setRequestProperty("Accept", "application/vnd.github+json")
-                connection.setRequestProperty("User-Agent", "PureVideo-Android")                try {
+                connection.setRequestProperty("User-Agent", "PureVideo-Android")
+                try {
                     if (connection.responseCode !in 200..299) {
                         throw IOException("تعذر الوصول إلى خدمة التحديثات")
                     }
@@ -955,7 +977,8 @@ class MainActivity : AppCompatActivity() {
             return
         }
         try {
-            val request = DownloadManager.Request(Uri.parse(downloadUrl))                .setTitle("تحديث PureVideo")
+            val request = DownloadManager.Request(Uri.parse(downloadUrl))
+                .setTitle("تحديث PureVideo")
                 .setDescription("جارٍ تنزيل ملف التحديث...")
                 .setMimeType("application/vnd.android.package-archive")
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
@@ -972,7 +995,8 @@ class MainActivity : AppCompatActivity() {
         } catch (error: Exception) {
             updateButton.isEnabled = true
             showStatus("تعذر بدء تنزيل التحديث: ${error.message ?: "حاولي مرة أخرى"}")
-        }    }
+        }
+    }
 
     private fun hasActiveUpdateDownload(): Boolean {
         val id = getSharedPreferences(UPDATE_PREFS, MODE_PRIVATE).getLong(UPDATE_DOWNLOAD_ID, -1L)
@@ -1016,7 +1040,8 @@ class MainActivity : AppCompatActivity() {
         val apkFile = File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), UPDATE_APK_NAME)
         try {
             if (!apkFile.isFile || apkFile.length() < 1_000_000L) {
-                throw IOException("ملف التحديث غير مكتمل")            }
+                throw IOException("ملف التحديث غير مكتمل")
+            }
             val archive = packageManager.getPackageArchiveInfo(
                 apkFile.absolutePath, PackageManager.GET_SIGNING_CERTIFICATES
             ) ?: throw IOException("ملف APK غير صالح أو تالف")
@@ -1074,7 +1099,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        worker.shutdown()        super.onDestroy()
+        worker.shutdown()
+        super.onDestroy()
     }
 
     companion object {
