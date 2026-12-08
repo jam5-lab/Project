@@ -118,6 +118,7 @@ class MainActivity : AppCompatActivity() {
         inspectButton = findViewById(R.id.inspectUrlBtn)
         linkProcessButton = findViewById(R.id.processUrlBtn)
         updateButton = findViewById(R.id.checkUpdatesBtn)
+        findViewById<Button>(R.id.appInfoSettingsBtn).setOnClickListener { showAppInfoSettings() }
         cancelButton = findViewById(R.id.cancelProcessBtn)
         cancelButton.setOnClickListener { requestCancelProcessing() }
         remoteModeGroup = findViewById(R.id.remoteModeGroup)
@@ -155,6 +156,45 @@ class MainActivity : AppCompatActivity() {
             pendingLocalUris.addAll(files.drop(1).take(1))
             val audioOnly = modeGroup.checkedRadioButtonId == R.id.modeAudio
             processLocally(files.first(), audioOnly)
+        }
+    }
+
+    /** Shows app details and shortcuts to the relevant Android settings pages. */
+    private fun showAppInfoSettings() {
+        val versionName = runCatching {
+            packageManager.getPackageInfo(packageName, 0).versionName
+        }.getOrNull()?.takeIf { it.isNotBlank() } ?: "غير معروف"
+
+        AlertDialog.Builder(this)
+            .setTitle("معلومات PureVideo")
+            .setMessage(
+                "الإصدار: $versionName\n\n" +
+                    "معالجة الملفات الموجودة على الجهاز تتم محليًا دون الحاجة إلى الإنترنت. " +
+                    "يُستخدم الإنترنت فقط لفحص الروابط العامة وتنزيل محتواها.\n\n" +
+                    "يمكن فتح إعدادات Android لإدارة أذونات التطبيق واستهلاك البطارية."
+            )
+            .setPositiveButton("إعدادات التطبيق") { _, _ ->
+                openAndroidSettings(
+                    Intent(
+                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.fromParts("package", packageName, null)
+                    )
+                )
+            }
+            .setNeutralButton("إعدادات البطارية") { _, _ ->
+                openAndroidSettings(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+            }
+            .setNegativeButton("إغلاق", null)
+            .show()
+    }
+
+    /** Opens a system settings screen without allowing an unavailable activity to crash the app. */
+    private fun openAndroidSettings(intent: Intent) {
+        try {
+            startActivity(intent)
+        } catch (error: Exception) {
+            Log.w(TAG, "Unable to open Android settings screen.", error)
+            statusText.text = "تعذر فتح صفحة الإعدادات على هذا الجهاز."
         }
     }
 
