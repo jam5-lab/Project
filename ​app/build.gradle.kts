@@ -80,8 +80,9 @@ dependencies {
     implementation("com.google.android.material:material:1.12.0")
     implementation("dev.ffmpegkit-maintained:ffmpeg-kit-full:8.1.9")
     // On-device yt-dlp runtime and compatibility aliases for the existing Kotlin call sites.
-    implementation("dev.ffmpegkit-maintained:yt-dlp-android:2.0.2")
-    implementation("dev.ffmpegkit-maintained:yt-dlp-android-compat:2.0.2")
+    // Build from the upstream source commit that pins yt-dlp 2026.11.23.
+    // The published 2.0.2 AAR embeds the much older yt-dlp 2026.6.9.
+    implementation("com.github.ffmpegkit-maintained:yt-dlp-android:c853e0bac5aada2c0f28411a412d21a907d23f61")
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.31.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
