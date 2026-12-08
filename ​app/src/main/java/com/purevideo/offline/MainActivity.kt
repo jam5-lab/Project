@@ -26,6 +26,7 @@ import org.json.JSONObject
 import org.json.JSONArray
 import android.widget.RadioGroup
 import android.widget.TextView
+import android.view.View
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.app.AlertDialog
@@ -41,6 +42,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.io.IOException
 import java.util.concurrent.Executors
+import java.util.concurrent.CancellationException
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import java.security.MessageDigest
 import java.util.Locale
@@ -58,6 +61,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var inspectButton: Button
     private lateinit var linkProcessButton: Button
     private lateinit var updateButton: Button
+    private lateinit var cancelButton: Button
     private lateinit var remoteModeGroup: RadioGroup
     private var selectedRemoteAudioOnly = false
     private val updateChecking = AtomicBoolean(false)
@@ -73,6 +77,9 @@ class MainActivity : AppCompatActivity() {
     private val notificationPermissionRequest =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
     private val processing = AtomicBoolean(false)
+    private val cancelRequested = AtomicBoolean(false)
+    @Volatile private var activeMdxProcessor: MdxEngine.Processor? = null
+    private val activeYtDlpProcessId = "PureVideo-" + UUID.randomUUID().toString()
     private val downloaderUpdateStarted = AtomicBoolean(false)
     private var selectedFormatIds: List<String> = emptyList()
     private var inspectedUrl: String? = null
@@ -108,6 +115,8 @@ class MainActivity : AppCompatActivity() {
         inspectButton = findViewById(R.id.inspectUrlBtn)
         linkProcessButton = findViewById(R.id.processUrlBtn)
         updateButton = findViewById(R.id.checkUpdatesBtn)
+        cancelButton = findViewById(R.id.cancelProcessBtn)
+        cancelButton.setOnClickListener { requestCancelProcessing() }
         remoteModeGroup = findViewById(R.id.remoteModeGroup)
         remoteModeGroup.setOnCheckedChangeListener { _, checkedId ->
             selectedRemoteAudioOnly = checkedId == R.id.remoteModeAudio
@@ -300,6 +309,7 @@ class MainActivity : AppCompatActivity() {
         val audioOnly = selectedRemoteAudioOnly
         val remoteCacheKey = cacheKey("$video|${if (audioOnly) "audio" else "video"}|$selectedFormatId")
         if (hasProcessedRemoteOutput(remoteCacheKey)) return
+        cancelRequested.set(false)
         if (!processing.compareAndSet(false, true)) return
         if (!startKeepAliveService()) {
             processing.set(false)
@@ -309,11 +319,14 @@ class MainActivity : AppCompatActivity() {
         linkProcessButton.isEnabled = false
         inspectButton.isEnabled = false
         startButton.isEnabled = false
+        cancelButton.visibility = View.VISIBLE
+        cancelButton.isEnabled = true
         statusText.text = if (audioOnly) "جارٍ تنزيل الصوت فقط إلى الهاتف..." else "جارٍ تنزيل الفيديو إلى الهاتف..."
 
         worker.execute {
             var handedOffToLocalProcessing = false
             try {
+                ensureNotCancelled()
                 initializeDownloader()
                 val downloadDir = File(cacheDir, "purevideo_download_$remoteCacheKey").apply { mkdirs() }
                 val readyFile: File
@@ -396,6 +409,7 @@ class MainActivity : AppCompatActivity() {
                         throw IOException("ملف الفيديو لا يحتوي مساري الفيديو والصوت.")
                     }
                 }
+                ensureNotCancelled()
                 showStatus(if (audioOnly) "اكتمل تنزيل الصوت. سيبدأ عزل الموسيقى..." else "اكتمل تنزيل الفيديو. سيبدأ عزل الموسيقى...")
                 runOnUiThread {
                     processLocally(
@@ -408,7 +422,9 @@ class MainActivity : AppCompatActivity() {
                 }
                 handedOffToLocalProcessing = true
             } catch (error: Exception) {
-                finish(
+                if (error is CancellationException || cancelRequested.get()) {
+                    finish("تم إيقاف العملية بناءً على طلبك. احتُفظ بالتنزيل الجزئي والملفات المكتملة.")
+                } else finish(
                     "تعذر تنزيل الرابط على الهاتف: ${error.message ?: "خطأ غير معروف"}. " +
                         "احتُفظ بالتنزيل الجزئي؛ أعيدي المحاولة لاستكماله إذا ظل المصدر يتيحه."
                 )
@@ -419,6 +435,7 @@ class MainActivity : AppCompatActivity() {
                         linkProcessButton.isEnabled = true
                         inspectButton.isEnabled = true
                         startButton.isEnabled = true
+                        cancelButton.visibility = View.GONE
                     }
                 }
             }
@@ -490,8 +507,10 @@ class MainActivity : AppCompatActivity() {
         var stopClientFallback = false
 
         for (clientProfile in clientProfiles) {
+            ensureNotCancelled()
             if (succeeded || stopClientFallback) break
             for (attempt in 0..1) {
+                ensureNotCancelled()
                 val request = YoutubeDLRequest(url).apply {
                     addOption("-o", File(directory, "$outputPrefix.%(ext)s").absolutePath)
                     addOption("--no-playlist")
@@ -519,7 +538,7 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 val attemptLog = StringBuilder()
-                val response = YoutubeDL.execute(request, null, false) { progress, eta, line ->
+                val response = YoutubeDL.execute(request, activeYtDlpProcessId, false) { progress, eta, line ->
                     synchronized(attemptLog) {
                         attemptLog.append(line).append('\n')
                         if (attemptLog.length > 5000) attemptLog.delete(0, attemptLog.length - 5000)
@@ -558,6 +577,7 @@ class MainActivity : AppCompatActivity() {
                         "$progressLabel: رفض المصدر طلب التنزيل؛ ستتم إعادة استخراج الرابط ببيانات جديدة..."
                     )
                     Thread.sleep(1200)
+                    ensureNotCancelled()
                     continue
                 }
 
@@ -643,12 +663,15 @@ class MainActivity : AppCompatActivity() {
         alreadyProcessing: Boolean = false,
         remoteCacheKey: String? = null
     ) {
+        if (!alreadyProcessing) cancelRequested.set(false)
         if (!alreadyProcessing && !processing.compareAndSet(false, true)) return
         if (!alreadyProcessing && !startKeepAliveService()) {
             processing.set(false)
             return
         }
         startButton.isEnabled = false
+        cancelButton.visibility = View.VISIBLE
+        cancelButton.isEnabled = true
         statusText.text = "جاري تجهيز محرك العزل المحلي..."
 
         worker.execute {
@@ -656,6 +679,7 @@ class MainActivity : AppCompatActivity() {
             val workDir = File(cacheDir, "purevideo_work_$workKey").apply { mkdirs() }
             var completed = false
             try {
+                ensureNotCancelled()
                 val input = if (downloadedFile != null) {
                     if (!downloadedFile.isFile || downloadedFile.length() == 0L) {
                         throw IOException("ملف التنزيل غير موجود أو فارغ.")
@@ -685,6 +709,7 @@ class MainActivity : AppCompatActivity() {
                 try {
                     for (chunkIndex in 0 until chunkCount) {
                     val partFile = File(partsDir, String.format(Locale.US, "audio_%04d.flac", chunkIndex))
+                    ensureNotCancelled()
                     if (partFile.isFile && partFile.length() > 1024L) {
                         appendConcatEntry(concatList, partFile)
                         showStatus("استعادة التقدم: تم تجاوز المقطع المكتمل ${chunkIndex + 1} من $chunkCount.")
@@ -708,6 +733,7 @@ class MainActivity : AppCompatActivity() {
                     val stems = File(segmentDir, "stems").apply { mkdirs() }
 
                     showStatus("تجهيز المقطع ${chunkIndex + 1} من $chunkCount — قراءة الصوت...")
+                    ensureNotCancelled()
                     runFfmpeg(
                         "-hide_banner -nostdin -loglevel error -y -threads 0 " +
                             "-ss ${formatSeconds(chunkStart)} -i ${quote(input.absolutePath)} " +
@@ -728,13 +754,16 @@ class MainActivity : AppCompatActivity() {
                             val downloadedMb = String.format(Locale.US, "%.1f", downloaded / 1_048_576.0)
                             val totalMb = String.format(Locale.US, "%.1f", total / 1_048_576.0)
                             showStatus("تنزيل نموذج العزل لأول مرة: $percent% ($downloadedMb من $totalMb MB)")
-                        }
-                    ).also { mdxProcessor = it }
+                        },
+                        shouldCancel = { cancelRequested.get() }
+                    ).also { mdxProcessor = it; activeMdxProcessor = it }
+                    ensureNotCancelled()
                     processor.separate(raw, separatedRaw) { done, total ->
                         val fraction = if (total <= 0) 0f else done.toFloat() / total
                         val overall = ((chunkIndex + fraction) / chunkCount * 100).toInt()
                         showStatus("عزل 3_9662: $overall% — المقطع ${chunkIndex + 1} من $chunkCount (CPU)")
                     }
+                    ensureNotCancelled()
                     runFfmpeg(
                         "-hide_banner -nostdin -loglevel error -y -f f32le -ar 44100 -ac 2 " +
                             "-i ${quote(separatedRaw.absolutePath)} -c:a pcm_s16le " +
@@ -781,12 +810,14 @@ class MainActivity : AppCompatActivity() {
                     segmentDir.deleteRecursively()
                     }
                 } finally {
+                    activeMdxProcessor = null
                     mdxProcessor?.close()
                 }
 
                 if (!concatList.isFile || concatList.length() == 0L) {
                     throw IOException("لم تُنشأ مقاطع صوتية صالحة للدمج.")
                 }
+                ensureNotCancelled()
                 val output = File(workDir, if (audioOnly) "PureVideo.mp3" else "PureVideo.mp4")
                 showStatus("اكتملت المقاطع. جارٍ دمج الصوت النهائي وحفظ الملف...")
                 if (audioOnly) {
@@ -806,6 +837,7 @@ class MainActivity : AppCompatActivity() {
                 if (!output.exists() || output.length() == 0L) {
                     throw IOException("فشل إنشاء الملف النهائي")
                 }
+                ensureNotCancelled()
                 val saved = saveToMediaLibrary(output, audioOnly)
                 if (remoteCacheKey != null) {
                     getSharedPreferences(PROCESSED_PREFS, MODE_PRIVATE).edit()
@@ -815,11 +847,15 @@ class MainActivity : AppCompatActivity() {
                 finish("اكتملت المعالجة وحُفظ الملف في مجلد PureVideo. لم يُحذف الملف الأصلي.")
                 Log.i(TAG, "Saved processed media: $saved")
             } catch (error: Throwable) {
-                Log.e(TAG, "Offline separation failed", error)
-                finish(
+                if (error is CancellationException || cancelRequested.get()) {
+                    finish("تم إيقاف العزل بناءً على طلبك. احتُفظ بالمقاطع المكتملة لاستكمالها لاحقًا، ولم يُحذف الملف الأصلي.")
+                } else {
+                    Log.e(TAG, "Offline separation failed", error)
+                    finish(
                     "تعذرت المعالجة: ${error.message ?: "خطأ غير معروف"}. " +
                         "احتُفظ بالمقاطع المكتملة؛ أعيدي المحاولة لاستكمالها. لم يُحذف الملف الأصلي."
-                )
+                    )
+                }
             } finally {
                 if (completed) {
                     workDir.deleteRecursively()
@@ -832,6 +868,7 @@ class MainActivity : AppCompatActivity() {
                     null
                 }
                 stopKeepAliveService()
+                activeMdxProcessor = null
                 if (nextUri != null) {
                     runOnUiThread {
                         statusText.text = "اكتمل الملف الأول. جارٍ بدء معالجة الملف الثاني..."
@@ -902,6 +939,28 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
+    private fun ensureNotCancelled() {
+        if (cancelRequested.get()) throw CancellationException("أُلغيت العملية بواسطة المستخدم")
+    }
+
+    private fun requestCancelProcessing() {
+        if (!processing.get() || !cancelRequested.compareAndSet(false, true)) return
+        cancelButton.isEnabled = false
+        cancelButton.text = "جارٍ إيقاف العملية..."
+        statusText.text = "جارٍ إيقاف التنزيل أو العزل بأمان؛ قد يستغرق ذلك لحظات..."
+        try {
+            YoutubeDL.destroyProcessById(activeYtDlpProcessId)
+        } catch (error: Exception) {
+            Log.w(TAG, "Could not stop yt-dlp process", error)
+        }
+        try {
+            FFmpegKit.cancelAll()
+        } catch (error: Exception) {
+            Log.w(TAG, "Could not cancel FFmpeg sessions", error)
+        }
+        activeMdxProcessor?.cancel()
+    }
+
     private fun stopKeepAliveService() {
         try {
             stopService(Intent(applicationContext, ProcessingKeepAliveService::class.java))
@@ -911,7 +970,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun runFfmpeg(command: String) {
+        ensureNotCancelled()
         val session = FFmpegKit.execute(command)
+        ensureNotCancelled()
         if (!session.returnCode.isValueSuccess) {
             val details = session.allLogsAsString.orEmpty().takeLast(2500)
             throw IOException("فشل FFmpeg: $details")
@@ -1019,6 +1080,9 @@ class MainActivity : AppCompatActivity() {
                 startButton.isEnabled = true
                 inspectButton.isEnabled = true
                 linkProcessButton.isEnabled = true
+                cancelButton.visibility = View.GONE
+                cancelButton.isEnabled = true
+                cancelButton.text = "إيقاف العزل"
                 statusText.text = message
             }
         }

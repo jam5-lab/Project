@@ -20,6 +20,7 @@
 <RadioButton android:id="@+id/modeAudio" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="20dp" android:text="صوت MP3" android:textColor="@color/pv_text" android:buttonTint="@color/pv_accent"/>
 </RadioGroup>
 <Button android:id="@+id/startProcessBtn" android:layout_width="match_parent" android:layout_height="54dp" android:layout_marginTop="5dp" android:text="ابدئي العزل دون إنترنت" android:textAllCaps="false" android:textColor="#FFFFFF" android:textStyle="bold" android:background="@drawable/pv_button"/>
+<Button android:id="@+id/cancelProcessBtn" android:layout_width="match_parent" android:layout_height="50dp" android:layout_marginTop="8dp" android:text="إيقاف العزل" android:textAllCaps="false" android:textColor="#FFFFFF" android:textStyle="bold" android:backgroundTint="#B42318" android:visibility="gone"/>
 </LinearLayout>
 <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="18dp" android:layout_marginTop="16dp" android:background="@drawable/pv_card" android:elevation="3dp">
 <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="رابط فيديو" android:textColor="@color/pv_text" android:textSize="16sp" android:textStyle="bold"/>
