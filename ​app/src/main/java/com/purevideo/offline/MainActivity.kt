@@ -117,8 +117,7 @@ class MainActivity : AppCompatActivity() {
                 this, android.R.layout.simple_spinner_dropdown_item, emptyList<String>()
             )
             statusText.text = if (selectedRemoteAudioOnly) {
-                "اختير تنزيل الصوت فقط. افحصي الرابط لعرض صيغ الصوت المتاحة."
-            } else {
+                "اختير تنزيل الصوت فقط. افحصي الرابط لعرض صيغ الصوت المتاحة."            } else {
                 "اختير تنزيل الفيديو. افحصي الرابط لعرض دقات الفيديو المتاحة."
             }
         }
@@ -237,8 +236,7 @@ class MainActivity : AppCompatActivity() {
                             videoCodec.equals("none", ignoreCase = true)
                         ) null else {
                             VideoFormatOption(
-                                formatId = formatId,
-                                extension = format.callAttr("get", "ext")?.toString()?.takeIf { it.isNotBlank() } ?: "unknown",
+                                formatId = formatId,                                extension = format.callAttr("get", "ext")?.toString()?.takeIf { it.isNotBlank() } ?: "unknown",
                                 width = format.callAttr("get", "width")?.toString()?.toIntOrNull() ?: 0,
                                 height = format.callAttr("get", "height")?.toString()?.toIntOrNull() ?: 0,
                                 fps = format.callAttr("get", "fps")?.toString()?.toDoubleOrNull() ?: 0.0,
@@ -249,7 +247,8 @@ class MainActivity : AppCompatActivity() {
                     }
                     val availableFormats = VideoFormatSelector.fromFormats(formatOptions)
                     selectors = availableFormats.map { it.formatId }
-                    labels = availableFormats.map { it.label }                }
+                    labels = availableFormats.map { it.label }
+                }
                 val title = info.callAttr("get", "title")?.toString().orEmpty()
                 runOnUiThread {
                     selectedFormatIds = selectors
@@ -259,9 +258,11 @@ class MainActivity : AppCompatActivity() {
                     )
                     qualitySpinner.setSelection(0)
                     statusText.text = if (labels.isEmpty()) {
-                        "لم يعثر yt-dlp على صيغ فيديو. عدد السجلات المستلمة: ${formats.size}."
+                        if (audioMode) "لم يعثر الرابط على صيغ صوت مستقلة قابلة للتنزيل."
+                        else "لم يعثر الرابط على صيغ فيديو قابلة للتنزيل."
                     } else {
-                        "تم فحص الفيديو: ${title.ifBlank { "بدون عنوان" }} — ${labels.size} صيغة فيديو متاحة."
+                        val kind = if (audioMode) "صيغة صوت" else "دقة فيديو"
+                        "تم فحص: ${title.ifBlank { "بدون عنوان" }} — ${labels.size} $kind متاحة."
                     }
                 }
             } catch (error: Exception) {
@@ -285,7 +286,9 @@ class MainActivity : AppCompatActivity() {
         }
         val selectedFormatId = selectedFormatIds.getOrNull(qualitySpinner.selectedItemPosition)
             ?: selectedFormatIds.first()
-        val audioOnly = selectedRemoteAudioOnly\n        val remoteCacheKey = cacheKey("$video|${if (audioOnly) "audio" else "video"}|$selectedFormatId")        if (hasProcessedRemoteOutput(remoteCacheKey)) return
+        val audioOnly = selectedRemoteAudioOnly
+        val remoteCacheKey = cacheKey("$video|${if (audioOnly) "audio" else "video"}|$selectedFormatId")
+        if (hasProcessedRemoteOutput(remoteCacheKey)) return
         if (!processing.compareAndSet(false, true)) return
         if (!startKeepAliveService()) {
             processing.set(false)
@@ -357,8 +360,7 @@ class MainActivity : AppCompatActivity() {
                         alreadyProcessing = true,
                         remoteCacheKey = remoteCacheKey
                     )
-                }
-                handedOffToLocalProcessing = true
+                }                handedOffToLocalProcessing = true
             } catch (error: Exception) {
                 finish(
                     "تعذر تنزيل الرابط على الهاتف: ${error.message ?: "خطأ غير معروف"}. " +
@@ -477,8 +479,7 @@ class MainActivity : AppCompatActivity() {
      */
     private fun mergeDownloadedStreams(video: File, audio: File, output: File) {
         val inputs = "-i ${quote(video.absolutePath)} -i ${quote(audio.absolutePath)} "
-        val copyCommand = "-hide_banner -nostdin -loglevel error -y " + inputs +
-            "-map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -b:a 192k " +
+        val copyCommand = "-hide_banner -nostdin -loglevel error -y " + inputs +            "-map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -b:a 192k " +
             "-movflags +faststart ${quote(output.absolutePath)}"
         try {
             runFfmpeg(copyCommand)
@@ -597,8 +598,7 @@ class MainActivity : AppCompatActivity() {
                     processor.separate(raw, separatedRaw) { done, total ->
                         val fraction = if (total <= 0) 0f else done.toFloat() / total
                         val overall = ((chunkIndex + fraction) / chunkCount * 100).toInt()
-                        showStatus("عزل 3_9662: $overall% — المقطع ${chunkIndex + 1} من $chunkCount (CPU)")
-                    }
+                        showStatus("عزل 3_9662: $overall% — المقطع ${chunkIndex + 1} من $chunkCount (CPU)")                    }
                     runFfmpeg(
                         "-hide_banner -nostdin -loglevel error -y -f f32le -ar 44100 -ac 2 " +
                             "-i ${quote(separatedRaw.absolutePath)} -c:a pcm_s16le " +
@@ -717,8 +717,7 @@ class MainActivity : AppCompatActivity() {
                 .setAction(ProcessingKeepAliveService.ACTION_START)
             ContextCompat.startForegroundService(this, serviceIntent)
             true
-        } catch (error: Exception) {
-            statusText.text =
+        } catch (error: Exception) {            statusText.text =
                 "تعذر تشغيل خدمة حماية العزل في الخلفية: ${error.message ?: "خطأ غير معروف"}"
             false
         }
@@ -837,8 +836,7 @@ class MainActivity : AppCompatActivity() {
             var anyDurationUs = 0L
             for (index in 0 until extractor.trackCount) {
                 val format = extractor.getTrackFormat(index)
-                if (!format.containsKey(MediaFormat.KEY_DURATION)) continue
-                val durationUs = format.getLong(MediaFormat.KEY_DURATION)
+                if (!format.containsKey(MediaFormat.KEY_DURATION)) continue                val durationUs = format.getLong(MediaFormat.KEY_DURATION)
                 if (durationUs > anyDurationUs) anyDurationUs = durationUs
                 val mime = format.getString(MediaFormat.KEY_MIME).orEmpty()
                 if (mime.startsWith("audio/", ignoreCase = true) && durationUs > audioDurationUs) {
@@ -957,8 +955,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         try {
-            val request = DownloadManager.Request(Uri.parse(downloadUrl))
-                .setTitle("تحديث PureVideo")
+            val request = DownloadManager.Request(Uri.parse(downloadUrl))                .setTitle("تحديث PureVideo")
                 .setDescription("جارٍ تنزيل ملف التحديث...")
                 .setMimeType("application/vnd.android.package-archive")
                 .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
@@ -1077,8 +1074,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        worker.shutdown()
-        super.onDestroy()
+        worker.shutdown()        super.onDestroy()
     }
 
     companion object {
