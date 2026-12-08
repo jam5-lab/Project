@@ -79,10 +79,11 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("com.google.android.material:material:1.12.0")
     implementation("dev.ffmpegkit-maintained:ffmpeg-kit-full:8.1.9")
-    // On-device yt-dlp runtime and compatibility aliases for the existing Kotlin call sites.
-    // Build from the upstream source commit that pins yt-dlp 2026.11.23.
-    // The published 2.0.2 AAR embeds the much older yt-dlp 2026.6.9.
-    implementation("com.github.ffmpegkit-maintained:yt-dlp-android:c853e0bac5aada2c0f28411a412d21a907d23f61")
+    // Official Maven Central yt-dlp runtime. The ffmpeg module supplies the
+    // libffmpeg.so runtime expected by YoutubeDL.execute; FFmpegKit remains the
+    // separate local media-processing engine used by PureVideo.
+    implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
+    implementation("io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1")
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.31.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 

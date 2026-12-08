@@ -33,8 +33,8 @@ import androidx.core.content.FileProvider
 import androidx.core.content.ContextCompat
 import com.arthenica.ffmpegkit.FFmpegKit
 import com.purevideo.offline.mdx.MdxEngine
-import dev.ffmpegkit_maintained.ytdlp.compat.*
-import com.chaquo.python.Python
+import com.yausername.youtubedl_android.YoutubeDL
+import com.yausername.youtubedl_android.YoutubeDLRequest
 import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
@@ -73,6 +73,7 @@ class MainActivity : AppCompatActivity() {
     private val notificationPermissionRequest =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
     private val processing = AtomicBoolean(false)
+    private val downloaderUpdateStarted = AtomicBoolean(false)
     private var selectedFormatIds: List<String> = emptyList()
     private var inspectedUrl: String? = null
 
@@ -171,8 +172,18 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun initializeDownloader() {
-        // yt-dlp and its FFmpeg helper run inside this Android process.
+        // Initialize the embedded yt-dlp runtime only when link processing is requested.
         YoutubeDL.init(applicationContext)
+
+        // Refresh yt-dlp once in the background worker. Network/update failures must
+        // never block local offline processing or prevent the current link operation.
+        if (downloaderUpdateStarted.compareAndSet(false, true)) {
+            runCatching {
+                YoutubeDL.updateYoutubeDL(applicationContext, YoutubeDL.UpdateChannel.STABLE)
+            }.onFailure { error ->
+                Log.w(TAG, "Skipping optional yt-dlp update; bundled version remains available.", error)
+            }
+        }
     }
 
     /**
@@ -191,67 +202,56 @@ class MainActivity : AppCompatActivity() {
         worker.execute {
             try {
                 initializeDownloader()
-                val python = Python.getInstance()
-                val ytDlp = python.getModule("yt_dlp")
-                val options = python.getBuiltins().callAttr("dict")
-                // PyObject.put can be interpreted as attribute assignment by the
-                // Java-Python bridge. Use Python's mapping protocol explicitly.
-                options.callAttr("__setitem__", "quiet", true)
-                options.callAttr("__setitem__", "no_warnings", true)
-                options.callAttr("__setitem__", "skip_download", true)
-                options.callAttr("__setitem__", "noplaylist", true)
-                // Let yt-dlp choose its current default YouTube clients. Hard-coding
-                // the legacy TV client causes UNPLAYABLE / "The page needs to be reloaded"
-                // on affected videos. The same defaults are used during download.
-                val extractor = ytDlp.callAttr("YoutubeDL", options)
-                val info = extractor.callAttr("extract_info", video, false)
-                val formatsObject = info.callAttr("get", "formats")
-                val formats = formatsObject?.asList().orEmpty()
+                val infoRequest = YoutubeDLRequest(video).apply {
+                    addOption("--no-playlist")
+                    addOption("--skip-download")
+                    addOption("--no-warnings")
+                }
+                // Inspection and downloading now share the same embedded yt-dlp runtime.
+                val info = YoutubeDL.getInfo(infoRequest)
+                val formats = info.formats.orEmpty()
 
                 val audioMode = selectedRemoteAudioOnly
                 val selectors: List<String>
                 val labels: List<String>
                 if (audioMode) {
-                    // Only expose formats with audio and without a video codec.
-                    val audioChoices = formats.mapNotNull { format ->
-                        val formatId = format.callAttr("get", "format_id")?.toString().orEmpty()
-                        val audioCodec = format.callAttr("get", "acodec")?.toString().orEmpty()
-                        val videoCodec = format.callAttr("get", "vcodec")?.toString().orEmpty()
-                        if (formatId.isBlank() || audioCodec.isBlank() ||
-                            audioCodec.equals("none", ignoreCase = true) ||
-                            (videoCodec.isNotBlank() && !videoCodec.equals("none", ignoreCase = true))
-                        ) {
-                            null
-                        } else {
-                            val extension = format.callAttr("get", "ext")?.toString().orEmpty()
-                            val bitrate = format.callAttr("get", "abr")?.toString()?.toDoubleOrNull() ?: 0.0
-                            val language = format.callAttr("get", "language")?.toString().orEmpty()
-                            Triple(formatId, extension, bitrate to language)
+                    // Keep only genuine audio-only streams; exclude thumbnails/storyboards.
+                    val audioChoices = formats
+                        .filter { format ->
+                            !format.formatId.isNullOrBlank() &&
+                                format.vcodec.equals("none", ignoreCase = true) &&
+                                !format.acodec.isNullOrBlank() &&
+                                !format.acodec.equals("none", ignoreCase = true) &&
+                                !format.ext.equals("mhtml", ignoreCase = true)
                         }
-                    }.distinctBy { it.first }.sortedByDescending { it.third.first }
-                    selectors = audioChoices.map { it.first }
-                    labels = audioChoices.map { choice ->
-                        val bitrate = if (choice.third.first > 0.0) " — ${choice.third.first.toInt()} kbps" else ""
-                        val language = choice.third.second.takeIf { it.isNotBlank() }?.let { " — $it" } ?: ""
-                        "${choice.second.uppercase(Locale.ROOT)}$bitrate$language"
+                        .distinctBy { it.formatId }
+                        .sortedWith(
+                            compareByDescending<com.yausername.youtubedl_android.mapper.VideoFormat> { it.abr }
+                                .thenByDescending { it.ext.equals("m4a", ignoreCase = true) }
+                        )
+                    selectors = audioChoices.mapNotNull { it.formatId }
+                    labels = audioChoices.map { format ->
+                        val bitrate = if (format.abr > 0) " — ${format.abr} kbps" else ""
+                        "${format.ext.orEmpty().uppercase(Locale.ROOT)}$bitrate"
                     }
                 } else {
                     val formatOptions = formats.mapNotNull { format ->
-                        val formatId = format.callAttr("get", "format_id")?.toString().orEmpty()
-                        val videoCodec = format.callAttr("get", "vcodec")?.toString().orEmpty()
+                        val formatId = format.formatId.orEmpty()
+                        val videoCodec = format.vcodec.orEmpty()
                         if (formatId.isBlank() || videoCodec.isBlank() ||
-                            videoCodec.equals("none", ignoreCase = true)
+                            videoCodec.equals("none", ignoreCase = true) ||
+                            format.ext.equals("mhtml", ignoreCase = true)
                         ) {
                             null
                         } else {
                             VideoFormatOption(
                                 formatId = formatId,
-                                extension = format.callAttr("get", "ext")?.toString()?.takeIf { it.isNotBlank() } ?: "unknown",
-                                width = format.callAttr("get", "width")?.toString()?.toIntOrNull() ?: 0,
-                                height = format.callAttr("get", "height")?.toString()?.toIntOrNull() ?: 0,
-                                fps = format.callAttr("get", "fps")?.toString()?.toDoubleOrNull() ?: 0.0,
+                                extension = format.ext?.takeIf { it.isNotBlank() } ?: "unknown",
+                                width = format.width,
+                                height = format.height,
+                                fps = format.fps.toDouble(),
                                 videoCodec = videoCodec,
-                                audioCodec = format.callAttr("get", "acodec")?.toString().orEmpty()
+                                audioCodec = format.acodec.orEmpty()
                             )
                         }
                     }
@@ -259,14 +259,15 @@ class MainActivity : AppCompatActivity() {
                     selectors = availableFormats.map { it.formatId }
                     labels = availableFormats.map { it.label }
                 }
-                val title = info.callAttr("get", "title")?.toString().orEmpty()
+
+                val title = info.title.orEmpty()
                 runOnUiThread {
                     selectedFormatIds = selectors
                     inspectedUrl = video
                     qualitySpinner.adapter = ArrayAdapter(
                         this, android.R.layout.simple_spinner_dropdown_item, labels
                     )
-                    qualitySpinner.setSelection(0)
+                    if (labels.isNotEmpty()) qualitySpinner.setSelection(0)
                     statusText.text = if (labels.isEmpty()) {
                         if (audioMode) "لم يعثر الرابط على صيغ صوت مستقلة قابلة للتنزيل."
                         else "لم يعثر الرابط على صيغ فيديو قابلة للتنزيل."
@@ -518,7 +519,7 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 val attemptLog = StringBuilder()
-                val response = YoutubeDL.execute(request) { progress, eta, line ->
+                val response = YoutubeDL.execute(request, null, false) { progress, eta, line ->
                     synchronized(attemptLog) {
                         attemptLog.append(line).append('\n')
                         if (attemptLog.length > 5000) attemptLog.delete(0, attemptLog.length - 5000)
