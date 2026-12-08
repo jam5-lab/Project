@@ -200,6 +200,17 @@ class MainActivity : AppCompatActivity() {
                 options.callAttr("__setitem__", "no_warnings", true)
                 options.callAttr("__setitem__", "skip_download", true)
                 options.callAttr("__setitem__", "noplaylist", true)
+                if (isYouTubeUrl(video)) {
+                    // The public TV client does not require a GVS PO Token.
+                    // Use the same client for inspection and download so format IDs match.
+                    val extractorArgs = python.getBuiltins().callAttr("dict")
+                    val youtubeArgs = python.getBuiltins().callAttr("dict")
+                    val playerClients = python.getBuiltins().callAttr("list")
+                    playerClients.callAttr("append", "tv")
+                    youtubeArgs.callAttr("__setitem__", "player_client", playerClients)
+                    extractorArgs.callAttr("__setitem__", "youtube", youtubeArgs)
+                    options.callAttr("__setitem__", "extractor_args", extractorArgs)
+                }
                 val extractor = ytDlp.callAttr("YoutubeDL", options)
                 val info = extractor.callAttr("extract_info", video, false)
                 val formatsObject = info.callAttr("get", "formats")
@@ -387,6 +398,19 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** Returns true only for public YouTube hostnames. */
+    private fun isYouTubeUrl(value: String): Boolean {
+        return try {
+            val host = Uri.parse(value).host?.lowercase(Locale.ROOT).orEmpty()
+            host == "youtu.be" || host == "youtube.com" ||
+                host.endsWith(".youtube.com") ||
+                host == "youtube-nocookie.com" ||
+                host.endsWith(".youtube-nocookie.com")
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     /**
      * Downloads exactly one yt-dlp stream. No yt-dlp merge is requested:
      * FFmpegKit performs any required muxing locally afterward.
@@ -424,6 +448,9 @@ class MainActivity : AppCompatActivity() {
             addOption("--extractor-retries", "3")
             addOption("--socket-timeout", "60")
             addOption("--concurrent-fragments", "3")
+            if (isYouTubeUrl(url)) {
+                addOption("--extractor-args", "youtube:player_client=tv")
+            }
             addOption("-f", selector)
         }
 
@@ -446,7 +473,15 @@ class MainActivity : AppCompatActivity() {
             val details = synchronized(log) { log.toString().takeLast(2500) }
             val isForbidden = Regex("(?i)(HTTP Error 403|\\b403\\b|Forbidden)").containsMatchIn(details)
             if (attempt == 0 && isForbidden) {
-                showStatus("$progressLabel: ظهر رفض 403؛ جارٍ إعادة استخراج رابط يوتيوب والمحاولة مرة واحدة...")
+                // A signed media URL or byte-range resume may have gone stale.
+                // Remove only this track's incomplete files before a fresh extraction.
+                directory.listFiles()
+                    ?.filter {
+                        it.isFile && it.name.startsWith("$outputPrefix.") &&
+                            (it.name.endsWith(".part") || it.name.endsWith(".ytdl"))
+                    }
+                    ?.forEach { it.delete() }
+                showStatus("$progressLabel: رفض المصدر طلب التنزيل؛ حُذف الجزء غير المكتمل وستتم إعادة استخراج الرابط مرة واحدة...")
                 Thread.sleep(1500)
             } else {
                 break
