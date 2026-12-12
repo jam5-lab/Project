@@ -1,6 +1,7 @@
 package com.purevideo.offline.mdx
 
 import java.nio.FloatBuffer
+import java.util.concurrent.CompletableFuture
 import kotlin.math.PI
 import kotlin.math.cos
 
@@ -9,18 +10,23 @@ import kotlin.math.cos
  * pipeline: periodic Hann window, `center=True` with reflect padding, one-sided spectrum truncated
  * to the first [dimF] bins.
  *
- * Spectrogram layout is row-major NCHW `[1, 4, dimF, frames]` with channels
- * `[L re, L im, R re, R im]`, i.e. index `offset + ((c·dimF) + f)·frames + t`. Buffers are accessed with
- * absolute get/put only. Low-bin zeroing is done by the caller, not here.
+ * Optimized for mobile CPUs:
+ * - Bulk staging array avoids millions of per-element JNI FloatBuffer get/put calls.
+ * - Left and right stereo channels run concurrently across two threads.
+ * - Interior frames skip reflect-padding bounds checks.
  */
 class Stft(val nFft: Int, val hop: Int, val dimF: Int) {
-    private val fft = Fft(nFft)
+    private val fftL = Fft(nFft)
+    private val fftR = Fft(nFft)
     private val half = nFft / 2
     private val window = DoubleArray(nFft) { 0.5 - 0.5 * cos(2.0 * PI * it / nFft) }
-    private val frame = DoubleArray(2 * nFft)
-    private var y = DoubleArray(0)
+    private val frameL = DoubleArray(2 * nFft)
+    private val frameR = DoubleArray(2 * nFft)
+    private var yL = DoubleArray(0)
+    private var yR = DoubleArray(0)
     private var env = DoubleArray(0)
     private var envLength = -1
+    private var staging = FloatArray(0)
 
     init {
         require(nFft >= 2 && nFft % 2 == 0) { "nFft must be even" }
@@ -40,22 +46,49 @@ class Stft(val nFft: Int, val hop: Int, val dimF: Int) {
         require(chunkR.size == len) { "channel lengths differ" }
         require(len > half) { "chunk must be longer than nFft/2" }
         val dimT = frames(len)
-        require(offset >= 0 && out.capacity() >= offset + 4 * dimF * dimT) { "output buffer too small" }
-        for (c in 0 until 2) {
-            val x = if (c == 0) chunkL else chunkR
-            val reBase = offset + (2 * c) * dimF * dimT
-            val imBase = offset + (2 * c + 1) * dimF * dimT
-            for (t in 0 until dimT) {
-                val start = t * hop - half
+        val blockSize = 4 * dimF * dimT
+        require(offset >= 0 && out.capacity() >= offset + blockSize) { "output buffer too small" }
+        ensureStaging(blockSize)
+
+        val rightTask = CompletableFuture.runAsync {
+            forwardChannel(chunkR, len, dimT, 2 * dimF * dimT, fftR, frameR)
+        }
+        forwardChannel(chunkL, len, dimT, 0, fftL, frameL)
+        rightTask.join()
+
+        out.position(offset)
+        out.put(staging, 0, blockSize)
+        out.rewind()
+    }
+
+    private fun forwardChannel(
+        x: FloatArray,
+        len: Int,
+        dimT: Int,
+        chOffset: Int,
+        fft: Fft,
+        frame: DoubleArray
+    ) {
+        val reBase = chOffset
+        val imBase = chOffset + dimF * dimT
+        for (t in 0 until dimT) {
+            val start = t * hop - half
+            if (start >= 0 && start + nFft <= len) {
+                for (k in 0 until nFft) {
+                    frame[2 * k] = window[k] * x[start + k]
+                    frame[2 * k + 1] = 0.0
+                }
+            } else {
                 for (k in 0 until nFft) {
                     frame[2 * k] = window[k] * x[reflect(start + k, len)]
                     frame[2 * k + 1] = 0.0
                 }
-                fft.forward(frame)
-                for (f in 0 until dimF) {
-                    out.put(reBase + f * dimT + t, frame[2 * f].toFloat())
-                    out.put(imBase + f * dimT + t, frame[2 * f + 1].toFloat())
-                }
+            }
+            fft.forward(frame)
+            for (f in 0 until dimF) {
+                val idx = f * dimT + t
+                staging[reBase + idx] = frame[2 * f].toFloat()
+                staging[imBase + idx] = frame[2 * f + 1].toFloat()
             }
         }
     }
@@ -72,50 +105,89 @@ class Stft(val nFft: Int, val hop: Int, val dimF: Int) {
         require(outR.size == len) { "channel lengths differ" }
         require(len > half) { "chunk must be longer than nFft/2" }
         val dimT = frames(len)
-        require(offset >= 0 && spec.capacity() >= offset + 4 * dimF * dimT) { "spectrogram buffer too small" }
+        val blockSize = 4 * dimF * dimT
+        require(offset >= 0 && spec.capacity() >= offset + blockSize) { "spectrogram buffer too small" }
         val total = (dimT - 1) * hop + nFft
         prepareEnvelope(len, dimT, total)
+        ensureStaging(blockSize)
+
+        spec.position(offset)
+        spec.get(staging, 0, blockSize)
+        spec.rewind()
+
         val scale = 1.0 / nFft
-        for (c in 0 until 2) {
-            val out = if (c == 0) outL else outR
-            val reBase = offset + (2 * c) * dimF * dimT
-            val imBase = offset + (2 * c + 1) * dimF * dimT
-            java.util.Arrays.fill(y, 0, total, 0.0)
-            for (t in 0 until dimT) {
-                java.util.Arrays.fill(frame, 0.0)
-                for (f in 0 until minOf(dimF, half + 1)) {
-                    val re = spec.get(reBase + f * dimT + t).toDouble()
-                    val im = if (f == 0 || f == half) 0.0 else spec.get(imBase + f * dimT + t).toDouble()
-                    frame[2 * f] = re
-                    frame[2 * f + 1] = im
-                    if (f != 0 && f != half) {
-                        frame[2 * (nFft - f)] = re
-                        frame[2 * (nFft - f) + 1] = -im
-                    }
-                }
-                fft.inverse(frame)
-                val start = t * hop
-                for (k in 0 until nFft) y[start + k] += window[k] * frame[2 * k] * scale
-            }
-            for (k in 0 until len) out[k] = (y[k + half] / env[k + half]).toFloat()
+        val rightTask = CompletableFuture.runAsync {
+            inverseChannel(len, dimT, total, scale, 2 * dimF * dimT, fftR, frameR, yR, outR)
         }
+        inverseChannel(len, dimT, total, scale, 0, fftL, frameL, yL, outL)
+        rightTask.join()
+    }
+
+    private fun inverseChannel(
+        len: Int,
+        dimT: Int,
+        total: Int,
+        scale: Double,
+        chOffset: Int,
+        fft: Fft,
+        frame: DoubleArray,
+        y: DoubleArray,
+        out: FloatArray
+    ) {
+        val reBase = chOffset
+        val imBase = chOffset + dimF * dimT
+        val maxBin = minOf(dimF, half + 1)
+        java.util.Arrays.fill(y, 0, total, 0.0)
+        for (t in 0 until dimT) {
+            java.util.Arrays.fill(frame, 0.0)
+            for (f in 0 until maxBin) {
+                val idx = f * dimT + t
+                val re = staging[reBase + idx].toDouble()
+                val im = if (f == 0 || f == half) 0.0 else staging[imBase + idx].toDouble()
+                frame[2 * f] = re
+                frame[2 * f + 1] = im
+                if (f != 0 && f != half) {
+                    frame[2 * (nFft - f)] = re
+                    frame[2 * (nFft - f) + 1] = -im
+                }
+            }
+            fft.inverse(frame)
+            val base = t * hop
+            for (k in 0 until nFft) {
+                y[base + k] += frame[2 * k] * scale * window[k]
+            }
+        }
+        for (i in 0 until len) {
+            val e = env[i]
+            out[i] = if (e > 1e-11) (y[half + i] / e).toFloat() else 0f
+        }
+    }
+
+    private fun ensureStaging(size: Int) {
+        if (staging.size < size) staging = FloatArray(size)
     }
 
     private fun prepareEnvelope(len: Int, dimT: Int, total: Int) {
+        if (yL.size < total) yL = DoubleArray(total)
+        if (yR.size < total) yR = DoubleArray(total)
         if (envLength == len) return
-        y = DoubleArray(total)
-        env = DoubleArray(total)
+        val full = DoubleArray(total)
         for (t in 0 until dimT) {
-            val start = t * hop
-            for (k in 0 until nFft) env[start + k] += window[k] * window[k]
+            val base = t * hop
+            for (k in 0 until nFft) {
+                val w = window[k]
+                full[base + k] += w * w
+            }
         }
+        env = DoubleArray(len) { full[half + it] }
         envLength = len
     }
 
-    /** torch `reflect` padding: the edge sample is not repeated. */
-    private fun reflect(i: Int, len: Int): Int = when {
-        i < 0 -> -i
-        i >= len -> 2 * (len - 1) - i
-        else -> i
+    private fun reflect(i: Int, len: Int): Int {
+        var idx = i
+        val period = 2 * (len - 1)
+        if (idx < 0) idx = -idx
+        idx %= period
+        return if (idx >= len) period - idx else idx
     }
 }

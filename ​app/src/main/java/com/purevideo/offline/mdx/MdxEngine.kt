@@ -34,7 +34,7 @@ object MdxEngine {
     private const val DIM_T = 256
     private const val HOP = 1024
     private const val COMPENSATE = 1.035f
-    private const val OVERLAP = 0.25
+    private const val OVERLAP = 0.15
 
     /**
      * Holds one ONNX Runtime session for an entire multi-part job. Reusing it avoids
@@ -245,7 +245,7 @@ object MdxEngine {
     }
 }
 
-/** ONNX Runtime session deliberately uses CPU only; no WebGPU/NNAPI provider is requested. */
+/** ONNX Runtime session tuned for mobile ARM64 CPU with XNNPACK and cached optimized graph. */
 private class CpuOrtSpectrogramModel(modelFile: File) : SpectrogramModel {
     private val env = OrtEnvironment.getEnvironment()
     private val session: OrtSession
@@ -254,11 +254,35 @@ private class CpuOrtSpectrogramModel(modelFile: File) : SpectrogramModel {
     override val output: FloatBuffer = allocate(4 * 2048 * 256)
 
     init {
+        val threads = minOf(6, Runtime.getRuntime().availableProcessors()).coerceAtLeast(1)
         val options = OrtSession.SessionOptions()
-        options.setIntraOpNumThreads(minOf(4, Runtime.getRuntime().availableProcessors()).coerceAtLeast(1))
+        options.setIntraOpNumThreads(threads)
         options.setInterOpNumThreads(1)
         options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-        session = try { env.createSession(modelFile.absolutePath, options) } finally { options.close() }
+        val optimizedFile = File(modelFile.parentFile, "UVR_MDXNET_3_9662.optimized.ort")
+        val sourcePath = if (optimizedFile.isFile && optimizedFile.length() > 0L) {
+            optimizedFile.absolutePath
+        } else {
+            try { options.setOptimizedModelFilePath(optimizedFile.absolutePath) } catch (_: Throwable) {}
+            modelFile.absolutePath
+        }
+        try {
+            options.addXnnpack(mapOf("intra_op_num_threads" to threads.toString()))
+        } catch (_: Throwable) {}
+        session = try {
+            env.createSession(sourcePath, options)
+        } catch (_: Throwable) {
+            // Fallback without cached optimized file if ORT version/ABI changed
+            optimizedFile.delete()
+            val fallbackOpts = OrtSession.SessionOptions().apply {
+                setIntraOpNumThreads(threads)
+                setInterOpNumThreads(1)
+                setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+            }
+            try { env.createSession(modelFile.absolutePath, fallbackOpts) } finally { fallbackOpts.close() }
+        } finally {
+            options.close()
+        }
     }
 
     override suspend fun run(input: FloatBuffer, output: FloatBuffer) {
