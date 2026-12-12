@@ -6,6 +6,7 @@ import os
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import uuid
@@ -33,6 +34,15 @@ app.add_middleware(
     allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
+
+
+def tool_command(name: str) -> str:
+    """Resolve bundled Windows tools when running as a PyInstaller app."""
+    if getattr(sys, "frozen", False):
+        bundled = Path(getattr(sys, "_MEIPASS", APP_DIR)) / f"{name}.exe"
+        if bundled.is_file():
+            return str(bundled)
+    return name
 
 
 def run(command: list[str], timeout: Optional[int] = None) -> subprocess.CompletedProcess:
@@ -73,7 +83,7 @@ def validate_public_url(url: str) -> str:
 
 def yt_dlp_info(url: str) -> dict:
     result = run([
-        "yt-dlp", "--dump-single-json", "--no-warnings", "--no-playlist",
+        tool_command("yt-dlp"), "--dump-single-json", "--no-warnings", "--no-playlist",
         "--skip-download", "--js-runtimes", "deno", url
     ], timeout=180)
     try:
@@ -107,13 +117,18 @@ def separate_media(source: Path, work: Path) -> Path:
     )
     device = "cuda" if probe.returncode == 0 and probe.stdout.strip() == "cuda" else "cpu"
 
-    run([
-        sys.executable, "-m", "demucs",
+    demucs_args = [
         "-n", "htdemucs",
         "--two-stems=vocals",
         "--device", device,
         "-o", str(stem_dir), str(source)
-    ], timeout=60 * 60)
+    ]
+    if getattr(sys, "frozen", False):
+        # A frozen EXE cannot be re-entered as "python -m demucs".
+        from demucs.separate import main as demucs_main
+        demucs_main(demucs_args)
+    else:
+        run([sys.executable, "-m", "demucs", *demucs_args], timeout=60 * 60)
 
     vocal = stem_dir / "htdemucs" / source.stem / "vocals.wav"
     if not vocal.exists() or vocal.stat().st_size == 0:
@@ -122,7 +137,7 @@ def separate_media(source: Path, work: Path) -> Path:
 
 def is_video(path: Path) -> bool:
     result = run([
-        "ffprobe", "-v", "error", "-select_streams", "v:0",
+        tool_command("ffprobe"), "-v", "error", "-select_streams", "v:0",
         "-show_entries", "stream=codec_type", "-of", "csv=p=0", str(path)
     ])
     return bool(result.stdout.strip())
@@ -136,7 +151,7 @@ def process_file(source: Path, original_name: str, work: Path) -> Path:
     )
     if is_video(source):
         run([
-            "ffmpeg", "-y", "-i", str(source), "-i", str(vocal),
+            tool_command("ffmpeg"), "-y", "-i", str(source), "-i", str(vocal),
             "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy",
             "-c:a", "aac", "-b:a", "192k", "-shortest",
             "-movflags", "+faststart", str(output)
@@ -239,7 +254,7 @@ def download_and_process_url(safe_url: str, quality: str, work: Path) -> Path:
     else:
         format_selector = "bv*+ba/b"
     template = str(work / "download.%(ext)s")
-    run(["yt-dlp", "--no-playlist", "--max-filesize", f"{MAX_UPLOAD_MB}M",
+    run([tool_command("yt-dlp"), "--no-playlist", "--max-filesize", f"{MAX_UPLOAD_MB}M",
          "--js-runtimes", "deno", "-f", format_selector,
          "--merge-output-format", "mp4", "-o", template, safe_url], timeout=60 * 30)
     candidates = [p for p in work.iterdir() if p.is_file() and p.name.startswith("download.")
@@ -305,9 +320,22 @@ def job_download(job_id: str):
                         background=BackgroundTask(shutil.rmtree, work, ignore_errors=True))
 
 
-def start_server(port: int = 8000):
-    config = uvicorn.Config(app, host="0.0.0.0", port=port, log_level="info")
+def start_server(port: int = 8000, host: str = "0.0.0.0"):
+    config = uvicorn.Config(app, host=host, port=port, log_level="info")
     server = uvicorn.Server(config)
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
     return thread
+
+
+if __name__ == "__main__":
+    # Keep the desktop API local to this PC; do not expose it to the LAN.
+    if getattr(sys, "frozen", False):
+        bundled_dir = Path(getattr(sys, "_MEIPASS", APP_DIR))
+        os.environ["PATH"] = str(bundled_dir) + os.pathsep + os.environ.get("PATH", "")
+    server_thread = start_server(host="127.0.0.1")
+    import time
+    import webbrowser
+    time.sleep(1.0)
+    webbrowser.open("http://127.0.0.1:8000")
+    server_thread.join()
