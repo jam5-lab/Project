@@ -110,12 +110,11 @@ def quality_options(info: dict) -> list[dict]:
 def separate_media(source: Path, work: Path) -> Path:
     # Accuracy-first profile: retain the original htdemucs model and default inference settings.
     stem_dir = work / "separated"
-    probe = subprocess.run(
-        [sys.executable, "-c",
-         "import torch; print('cuda' if torch.cuda.is_available() else 'cpu')"],
-        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True
-    )
-    device = "cuda" if probe.returncode == 0 and probe.stdout.strip() == "cuda" else "cpu"
+    try:
+        import torch
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+    except Exception:
+        device = "cpu"
 
     demucs_args = [
         "-n", "htdemucs",
@@ -158,7 +157,7 @@ def process_file(source: Path, original_name: str, work: Path) -> Path:
         ], timeout=60 * 60)
     else:
         run([
-            "ffmpeg", "-y", "-i", str(vocal), "-vn",
+            tool_command("ffmpeg"), "-y", "-i", str(vocal), "-vn",
             "-c:a", "libmp3lame", "-b:a", "192k", str(output)
         ], timeout=60 * 60)
     if not output.exists() or output.stat().st_size == 0:
