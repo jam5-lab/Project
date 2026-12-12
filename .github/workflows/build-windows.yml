@@ -4,7 +4,8 @@ on:
   workflow_dispatch:
   push:
     paths:
-      - "PureVideo-Laptop.zip"
+      - "colab/purevideo_colab.py"
+      - "colab/web/**"
       - ".github/workflows/build-windows.yml"
 
 jobs:
@@ -19,22 +20,69 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Prepare source & build PureVideo.exe
+      - name: Set up Deno for yt-dlp JavaScript challenges
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Prepare bundled Windows tools
         shell: pwsh
         run: |
-          if (Test-Path "PureVideo-Laptop.zip") {
-            Expand-Archive -Path "PureVideo-Laptop.zip" -DestinationPath "win_src" -Force
-          } else {
-            New-Item -ItemType Directory -Path "win_src" -Force | Out-Null
-            Copy-Item "colab/purevideo_colab.py" "win_src/"
-            Copy-Item "colab/web" "win_src/web" -Recurse
-          }
-          python -m pip install --upgrade pip fastapi uvicorn pyinstaller
-          cd win_src
-          pyinstaller --onefile --noconsole --name PureVideo --add-data "web;web" purevideo_colab.py
+          choco install ffmpeg -y --no-progress
+          New-Item -ItemType Directory -Path "win_src/tools" -Force | Out-Null
+          $ffmpeg = Get-ChildItem "C:\ProgramData\chocolatey\lib" -Filter "ffmpeg.exe" -Recurse |
+            Where-Object { $_.FullName -match "\\tools\\ffmpeg\\bin\\ffmpeg.exe$" } |
+            Select-Object -First 1
+          $ffprobe = Get-ChildItem "C:\ProgramData\chocolatey\lib" -Filter "ffprobe.exe" -Recurse |
+            Where-Object { $_.FullName -match "\\tools\\ffmpeg\\bin\\ffprobe.exe$" } |
+            Select-Object -First 1
+          if (-not $ffmpeg -or -not $ffprobe) { throw "FFmpeg/FFprobe binaries were not found." }
+          Copy-Item $ffmpeg.FullName "win_src/tools/ffmpeg.exe"
+          Copy-Item $ffprobe.FullName "win_src/tools/ffprobe.exe"
+          Copy-Item (Get-Command deno).Source "win_src/tools/deno.exe"
+          Invoke-WebRequest "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe" -OutFile "win_src/tools/yt-dlp.exe"
 
-      - name: Upload PureVideo.exe
+      - name: Install Python dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install fastapi "uvicorn[standard]" python-multipart demucs yt-dlp pyinstaller
+          python -c "import fastapi, python_multipart, demucs, torch, torchaudio, yt_dlp; print('Dependencies OK; torch', torch.__version__)"
+
+      - name: Prepare source and build portable app
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path "win_src" -Force | Out-Null
+          Copy-Item "colab/purevideo_colab.py" "win_src/purevideo_colab.py" -Force
+          Copy-Item "colab/web" "win_src/web" -Recurse -Force
+          Set-Location "win_src"
+          pyinstaller --noconfirm --clean --onedir --noconsole --name PureVideo --add-data "web;web" --add-binary "tools/ffmpeg.exe;." --add-binary "tools/ffprobe.exe;." --add-binary "tools/yt-dlp.exe;." --add-binary "tools/deno.exe;." --collect-all fastapi --collect-all starlette --collect-all multipart --collect-all python_multipart --collect-all uvicorn --collect-all demucs --collect-all dora --collect-all julius --collect-all openunmix --collect-all torch --collect-all torchaudio --collect-all yt_dlp purevideo_colab.py
+          if (-not (Test-Path "dist/PureVideo/PureVideo.exe")) { throw "PureVideo.exe was not created." }
+
+      - name: Smoke test bundled EXE
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path "win_src/dist/PureVideo/PureVideo.exe").Path
+          $process = Start-Process -FilePath $exe -PassThru
+          try {
+            $ready = $false
+            for ($i = 0; $i -lt 30; $i++) {
+              Start-Sleep -Seconds 2
+              try {
+                $status = Invoke-RestMethod "http://127.0.0.1:8000/api/status" -TimeoutSec 3
+                if ($status.ok -eq $true) { $ready = $true; break }
+              } catch {}
+              if ($process.HasExited) { throw "PureVideo.exe exited during startup." }
+            }
+            if (-not $ready) { throw "PureVideo.exe did not expose /api/status." }
+            Write-Host "PureVideo EXE startup smoke test passed."
+          } finally {
+            if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force }
+          }
+
+      - name: Upload PureVideo Windows package
         uses: actions/upload-artifact@v4
         with:
           name: PureVideo-Windows-EXE
-          path: win_src/dist/PureVideo.exe
+          path: win_src/dist/PureVideo/
