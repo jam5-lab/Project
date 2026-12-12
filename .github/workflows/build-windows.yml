@@ -1,0 +1,40 @@
+name: Build PureVideo Windows EXE
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "PureVideo-Laptop.zip"
+      - ".github/workflows/build-windows.yml"
+
+jobs:
+  build-exe:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Prepare source & build PureVideo.exe
+        shell: pwsh
+        run: |
+          if (Test-Path "PureVideo-Laptop.zip") {
+            Expand-Archive -Path "PureVideo-Laptop.zip" -DestinationPath "win_src" -Force
+          } else {
+            New-Item -ItemType Directory -Path "win_src" -Force | Out-Null
+            Copy-Item "colab/purevideo_colab.py" "win_src/"
+            Copy-Item "colab/web" "win_src/web" -Recurse
+          }
+          python -m pip install --upgrade pip fastapi uvicorn pyinstaller
+          cd win_src
+          pyinstaller --onefile --noconsole --name PureVideo --add-data "web;web" purevideo_colab.py
+
+      - name: Upload PureVideo.exe
+        uses: actions/upload-artifact@v4
+        with:
+          name: PureVideo-Windows-EXE
+          path: win_src/dist/PureVideo.exe
