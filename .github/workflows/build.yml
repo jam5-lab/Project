@@ -1,4 +1,7 @@
-name: Build StudyAi APK
+name: Build Offline APK - MDX import fix
+
+permissions:
+  contents: write
 
 on:
   push:
@@ -12,25 +15,200 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Unzip v2.3 update
-        run: if [ -f StudyAi-v2.3.zip ]; then unzip -o StudyAi-v2.3.zip; fi
+      - name: Unzip max-speed update
+        run: if [ -f PureVideo-MaxSpeed.zip ]; then unzip -o PureVideo-MaxSpeed.zip; fi
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
         with:
-          distribution: temurin
-          java-version: 17
+          java-version: '17'
+          distribution: 'temurin'
 
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+      - name: Fix and merge project folders
+        run: |
+          python3 - <<'PY'
+          import os
+          import shutil
+
+          for name in os.listdir("."):
+              if name.startswith("\u200b"):
+                  new_name = name.replace("\u200b", "")
+                  if os.path.exists(new_name):
+                      if os.path.isdir(name) and os.path.isdir(new_name):
+                          continue
+                      raise RuntimeError(f"Conflict: {name!r}")
+                  os.rename(name, new_name)
+
+          hidden_app = "\u200bapp"
+          if os.path.isdir(hidden_app):
+              for root, dirs, files in os.walk(hidden_app):
+                  relative = os.path.relpath(root, hidden_app)
+                  destination = os.path.join("app", relative)
+                  os.makedirs(destination, exist_ok=True)
+                  for filename in files:
+                      source = os.path.join(root, filename)
+                      target = os.path.join(destination, filename)
+                      if os.path.exists(target):
+                          raise RuntimeError(f"File conflict: {source} and {target}")
+                      shutil.move(source, target)
+              shutil.rmtree(hidden_app)
+
+          required = [
+              "settings.gradle.kts",
+              "build.gradle.kts",
+              "gradle.properties",
+              "app/build.gradle.kts",
+              "app/src/main/AndroidManifest.xml",
+              "app/src/main/java/com/purevideo/offline/MainActivity.kt",
+              "app/src/main/java/com/purevideo/offline/mdx/MdxEngine.kt",
+              "app/src/main/java/com/purevideo/offline/mdx/MdxSeparator.kt",
+          ]
+          for path in required:
+              if not os.path.isfile(path):
+                  raise FileNotFoundError(f"Missing: {path}")
+          print("Android project structure verified.")
+          PY
+
+      - name: Set up Android SDK and NDK
+        uses: android-actions/setup-android@v3
         with:
-          gradle-version: 8.7
+          packages: platform-tools
 
-      - name: Build Debug APK
-        run: gradle assembleDebug
+      - name: Confirm MDX-Net CPU integration sources
+        run: |
+          test -f app/src/main/java/com/purevideo/offline/mdx/MdxEngine.kt
+          test -f app/src/main/java/com/purevideo/offline/mdx/MdxSeparator.kt
+          test -f app/src/main/java/com/purevideo/offline/mdx/Stft.kt
+          test -f app/src/main/java/com/purevideo/offline/mdx/Fft.kt
 
-      - name: Upload StudyAi APK
+      - name: Install Gradle
+        run: |
+          wget -q https://services.gradle.org/distributions/gradle-8.7-bin.zip
+          unzip -q gradle-8.7-bin.zip
+
+      - name: Prepare persistent release signing key
+        env:
+          PV_KEYSTORE_BASE64: ${{ secrets.PV_KEYSTORE_BASE64 }}
+          PV_KEYSTORE_PASSWORD: ${{ secrets.PV_KEYSTORE_PASSWORD }}
+          PV_KEY_ALIAS: ${{ secrets.PV_KEY_ALIAS }}
+          PV_KEY_PASSWORD: ${{ secrets.PV_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$PV_KEYSTORE_BASE64"
+          test -n "$PV_KEYSTORE_PASSWORD"
+          test -n "$PV_KEY_ALIAS"
+          test -n "$PV_KEY_PASSWORD"
+          KEYSTORE_PATH="$RUNNER_TEMP/purevideo-release.jks"
+          printf '%s' "$PV_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          test -s "$KEYSTORE_PATH"
+          echo "PV_KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+          echo "PV_KEYSTORE_PASSWORD=$PV_KEYSTORE_PASSWORD" >> "$GITHUB_ENV"
+          echo "PV_KEY_ALIAS=$PV_KEY_ALIAS" >> "$GITHUB_ENV"
+          echo "PV_KEY_PASSWORD=$PV_KEY_PASSWORD" >> "$GITHUB_ENV"
+          echo "Persistent signing key prepared."
+
+      - name: Build Signed Release APK
+        run: |
+          ./gradle-8.7/bin/gradle :app:assembleRelease --no-daemon -PVERSION_CODE=$((1000 + GITHUB_RUN_NUMBER))
+
+      - name: Verify APK signatures and archive integrity
+        run: |
+          set -euo pipefail
+          APK="app/build/outputs/apk/release/app-release.apk"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -n "$APKSIGNER"
+          "$APKSIGNER" verify --verbose --print-certs "$APK"
+          unzip -t "$APK" >/dev/null
+          echo "APK signature schemes and archive integrity verified."
+
+      - name: Verify FFmpegKit runtime classes and native payload
+        run: |
+          python3 - <<'PY'
+          import glob
+          import zipfile
+
+          apk = glob.glob("app/build/outputs/apk/release/*.apk")
+          if not apk:
+              raise SystemExit("APK was not produced")
+          required = (
+              b"com/arthenica/ffmpegkit/FFmpegKitConfig",
+              b"com/arthenica/ffmpegkit/FFmpegKit",
+          )
+          with zipfile.ZipFile(apk[0]) as archive:
+              dex_names = [name for name in archive.namelist()
+                           if name.startswith("classes") and name.endswith(".dex")]
+              dex = b"".join(archive.read(name) for name in dex_names)
+              for item in required:
+                  if item not in dex:
+                      raise SystemExit(
+                          "Missing FFmpegKit runtime class in APK: " +
+                          item.decode("ascii")
+                      )
+              names = archive.namelist()
+              if not any(name.startswith("lib/arm64-v8a/") and "onnxruntime" in name for name in names):
+                  raise SystemExit("Missing ONNX Runtime arm64 native library")
+              if b"com/purevideo/offline/mdx/MdxEngine" not in dex:
+                  raise SystemExit("Missing MDX-Net 3_9662 engine classes")
+              if b"ai/onnxruntime/OrtEnvironment" not in dex:
+                  raise SystemExit("Missing ONNX Runtime classes")
+          print("Verified FFmpegKit, ONNX Runtime CPU libraries, and MDX-Net 3_9662 classes.")
+          PY
+
+      - name: Verify unified yt-dlp Android runtime
+        run: |
+          python3 - <<'PY'
+          import glob
+          import zipfile
+
+          apks = glob.glob("app/build/outputs/apk/release/app-release.apk")
+          if not apks:
+              raise SystemExit("APK was not produced")
+          required_classes = (
+              b"com/yausername/youtubedl_android/YoutubeDL",
+              b"com/yausername/youtubedl_android/YoutubeDLRequest",
+              b"com/yausername/youtubedl_android/mapper/VideoInfo",
+              b"com/yausername/youtubedl_android/mapper/VideoFormat",
+          )
+          required_native = (
+              "lib/arm64-v8a/libpython.so",
+              "lib/arm64-v8a/libpython.zip.so",
+              "lib/arm64-v8a/libffmpeg.so",
+              "lib/arm64-v8a/libqjs.so",
+          )
+          with zipfile.ZipFile(apks[0]) as archive:
+              names = set(archive.namelist())
+              dex_names = [name for name in names
+                           if name.startswith("classes") and name.endswith(".dex")]
+              dex = b"".join(archive.read(name) for name in dex_names)
+              for item in required_classes:
+                  if item not in dex:
+                      raise SystemExit("Missing yt-dlp Android class: " + item.decode("ascii"))
+              for item in required_native:
+                  if item not in names:
+                      raise SystemExit("Missing yt-dlp native runtime: " + item)
+              if b"dev/ffmpegkit_maintained/ytdlp" in dex:
+                  raise SystemExit("Obsolete JitPack compatibility classes remain in APK")
+          print("Verified unified yt-dlp Android classes and arm64 native runtime.")
+          PY
+
+      - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: StudyAi-APK
-          path: app/build/outputs/apk/debug/app-debug.apk
+          name: PureVideo-Offline-APK
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Prepare stable update asset name
+        run: cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/PureVideo.apk
+
+      - name: Publish latest APK for in-app updates
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: pv-${{ github.run_number }}
+          name: PureVideo build ${{ github.run_number }}
+          body: "نسخة Android من PureVideo. يمكن للتطبيق التحقق من هذا الإصدار وتنزيله مباشرة."
+          files: app/build/outputs/apk/release/PureVideo.apk
+          make_latest: true
+          overwrite_files: true
+          fail_on_unmatched_files: true
