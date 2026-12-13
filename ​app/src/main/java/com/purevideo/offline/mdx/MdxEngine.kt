@@ -254,7 +254,8 @@ private class CpuOrtSpectrogramModel(modelFile: File) : SpectrogramModel {
     override val output: FloatBuffer = allocate(4 * 2048 * 256)
 
     init {
-        val threads = minOf(6, Runtime.getRuntime().availableProcessors()).coerceAtLeast(1)
+        // Use up to eight CPU workers on supported phones; model, FP32, and quality remain unchanged.
+        val threads = minOf(8, Runtime.getRuntime().availableProcessors()).coerceAtLeast(1)
         val options = OrtSession.SessionOptions()
         options.setIntraOpNumThreads(threads)
         options.setInterOpNumThreads(1)
