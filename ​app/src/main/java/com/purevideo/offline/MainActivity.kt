@@ -127,6 +127,7 @@ class MainActivity : AppCompatActivity() {
             selectedRemoteAudioOnly = checkedId == R.id.remoteModeAudio
             selectedFormatIds = emptyList()
             inspectedUrl = null
+            inspectedTitle = null
             qualitySpinner.adapter = ArrayAdapter(
                 this, android.R.layout.simple_spinner_dropdown_item, emptyList<String>()
             )
@@ -250,6 +251,9 @@ class MainActivity : AppCompatActivity() {
             return
         }
         if (!processing.compareAndSet(false, true)) return
+        selectedFormatIds = emptyList()
+        inspectedUrl = null
+        inspectedTitle = null
         inspectButton.isEnabled = false
         statusText.text = "جارٍ فحص الفيديو واستخراج الدقات المتاحة..."
         worker.execute {
