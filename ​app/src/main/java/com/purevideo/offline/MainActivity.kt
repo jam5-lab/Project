@@ -1261,7 +1261,7 @@ class MainActivity : AppCompatActivity() {
             AlertDialog.Builder(this)
                 .setTitle("اكتملت المعالجة")
                 .setMessage(
-                    "تم حفظ النسخة الخالية من الموسيقى في مجلد PureVideo.\\n\\n" +
+                    "تم حفظ النسخة الخالية من الموسيقى في مجلد PureVideo.\n\n" +
                         "هل تريدين استبدال الملف الأصلي بالنسخة المعالجة؟ " +
                         "إذا تعذّر على Android حذف الأصل، ستبقى النسختان محفوظتين."
                 )
