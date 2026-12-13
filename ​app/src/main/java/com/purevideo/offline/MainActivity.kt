@@ -86,6 +86,7 @@ class MainActivity : AppCompatActivity() {
     private val downloaderUpdateStarted = AtomicBoolean(false)
     private var selectedFormatIds: List<String> = emptyList()
     private var inspectedUrl: String? = null
+    private var inspectedTitle: String? = null
 
     private val picker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         selectedUris = uris.take(2)
@@ -316,6 +317,7 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread {
                     selectedFormatIds = selectors
                     inspectedUrl = video
+                    inspectedTitle = title
                     qualitySpinner.adapter = ArrayAdapter(
                         this, android.R.layout.simple_spinner_dropdown_item, labels
                     )
@@ -347,6 +349,7 @@ class MainActivity : AppCompatActivity() {
             statusText.text = "افحصي هذا الرابط أولاً لاستخراج دقاته المتاحة."
             return
         }
+        val sourceTitle = inspectedTitle?.takeIf { it.isNotBlank() }
         val selectedFormatId = selectedFormatIds.getOrNull(qualitySpinner.selectedItemPosition)
             ?: selectedFormatIds.first()
         val audioOnly = selectedRemoteAudioOnly
@@ -460,6 +463,7 @@ class MainActivity : AppCompatActivity() {
                         sourceUri = null,
                         audioOnly = audioOnly,
                         downloadedFile = readyFile,
+                        downloadedDisplayName = sourceTitle,
                         alreadyProcessing = true,
                         remoteCacheKey = remoteCacheKey
                     )
@@ -705,6 +709,7 @@ class MainActivity : AppCompatActivity() {
         sourceUri: Uri?,
         audioOnly: Boolean,
         downloadedFile: File? = null,
+        downloadedDisplayName: String? = null,
         alreadyProcessing: Boolean = false,
         remoteCacheKey: String? = null
     ) {
@@ -879,11 +884,13 @@ class MainActivity : AppCompatActivity() {
                     throw IOException("لم تُنشأ مقاطع صوتية صالحة للدمج.")
                 }
                 ensureNotCancelled()
+                // Prefer the title captured during link inspection; the temporary
+                // yt-dlp cache filename (video.mp4/audio.m4a) is never user-facing.
                 val sourceName = sourceUri?.let { getSourceDisplayName(it) }
+                    ?: downloadedDisplayName
                     ?: downloadedFile?.let { getDownloadedSourceDisplayName(it) }
                     ?: "PureVideo"
                 val safeBaseName = sourceName
-                    .substringAfterLast('/')
                     .substringBeforeLast('.', sourceName)
                     .replace(Regex("""[\\/:*?"<>|]"""), "_")
                     .trim()
