@@ -258,8 +258,8 @@ private class CpuOrtSpectrogramModel(modelFile: File) : SpectrogramModel {
         val options = OrtSession.SessionOptions()
         options.setIntraOpNumThreads(threads)
         options.setInterOpNumThreads(1)
-        options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-        val optimizedFile = File(modelFile.parentFile, "UVR_MDXNET_3_9662.optimized.ort")
+        options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.EXTENDED_OPT)
+        val optimizedFile = File(modelFile.parentFile, "UVR_MDXNET_3_9662.extended_opt.ort")
         val sourcePath = if (optimizedFile.isFile && optimizedFile.length() > 0L) {
             optimizedFile.absolutePath
         } else {
