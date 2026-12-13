@@ -938,7 +938,12 @@ class MainActivity : AppCompatActivity() {
                     "\n• معالجة المقاطع: ${formatElapsedTime(audioPostProcessingMs)}" +
                     "\n• الدمج والحفظ النهائي: ${formatElapsedTime(finalMuxMs)}" +
                     "\n• الإجمالي: ${formatElapsedTime(totalElapsedMs)}"
-                finish("اكتملت المعالجة وحُفظ الملف في مجلد PureVideo. لم يُحذف الملف الأصلي.$timingSummary")
+                finish("اكتملت المعالجة وحُفظ الملف في مجلد PureVideo.$timingSummary")
+                // Only locally selected files have a sourceUri. Remote-link downloads
+                // never expose the replace-original action.
+                if (sourceUri != null) {
+                    promptToReplaceOriginal(sourceUri, saved)
+                }
                 Log.i(TAG, "Saved processed media: $saved")
             } catch (error: Throwable) {
                 if (error is CancellationException || cancelRequested.get()) {
@@ -1243,6 +1248,62 @@ class MainActivity : AppCompatActivity() {
         } else message
         if (processing.get()) ProcessingNotification.update(applicationContext, displayMessage)
         runOnUiThread { if (!isFinishing && !isDestroyed) statusText.text = displayMessage }
+    }
+
+    /**
+     * Offers an optional replacement only for a file selected from device storage.
+     * The processed copy is saved and verified before the original is touched.
+     */
+    private fun promptToReplaceOriginal(originalUri: Uri, processedUri: Uri) {
+        runOnUiThread {
+            if (isFinishing || isDestroyed) return@runOnUiThread
+
+            AlertDialog.Builder(this)
+                .setTitle("اكتملت المعالجة")
+                .setMessage(
+                    "تم حفظ النسخة الخالية من الموسيقى في مجلد PureVideo.\\n\\n" +
+                        "هل تريدين استبدال الملف الأصلي بالنسخة المعالجة؟ " +
+                        "إذا تعذّر على Android حذف الأصل، ستبقى النسختان محفوظتين."
+                )
+                .setNegativeButton("الاحتفاظ بالملفين", null)
+                .setPositiveButton("استبدال الملف الأصلي") { _, _ ->
+                    worker.execute {
+                        try {
+                            val processedSize = contentResolver.openAssetFileDescriptor(
+                                processedUri, "r"
+                            )?.use { it.length } ?: -1L
+                            if (processedSize == 0L) {
+                                throw IOException("النسخة المعالجة فارغة؛ لم يُحذف الملف الأصلي.")
+                            }
+
+                            val deleted = if (
+                                android.provider.DocumentsContract.isDocumentUri(this, originalUri)
+                            ) {
+                                android.provider.DocumentsContract.deleteDocument(
+                                    contentResolver, originalUri
+                                )
+                            } else {
+                                contentResolver.delete(originalUri, null, null) > 0
+                            }
+
+                            runOnUiThread {
+                                statusText.text = if (deleted) {
+                                    "تم استبدال الملف الأصلي. النسخة المعالجة محفوظة في مجلد PureVideo."
+                                } else {
+                                    "تعذّر حذف الملف الأصلي بسبب صلاحيات Android. النسخة المعالجة محفوظة، والأصل لم يتغير."
+                                }
+                            }
+                        } catch (error: Exception) {
+                            Log.w(TAG, "Could not replace original media", error)
+                            runOnUiThread {
+                                statusText.text =
+                                    "لم يسمح Android باستبدال الملف الأصلي. النسخة المعالجة محفوظة والأصل لم يُحذف."
+                            }
+                        }
+                    }
+                }
+                .show()
+        }
     }
 
     private fun finish(message: String) {
