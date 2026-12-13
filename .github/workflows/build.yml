@@ -5,11 +5,172 @@ permissions:
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, 'fix/universal-abi-and-feature-regressions' ]
   workflow_dispatch:
 
 jobs:
+  build-ffmpeg-universal:
+    name: Build FFmpegKit for ARMv7 and ARM64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - name: Checkout maintained FFmpegKit source
+        uses: actions/checkout@v4
+        with:
+          repository: ffmpegkit-maintained/ffmpeg
+          ref: main
+          path: ffmpeg-source
+          submodules: recursive
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Install FFmpegKit build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            autoconf automake libtool pkg-config curl git \
+            build-essential yasm nasm gperf texinfo bison ragel \
+            python3 python3-pip unzip zip wget meson ninja-build \
+            doxygen cmake autogen autopoint groff gtk-doc-tools libtasn1-bin
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Install Android NDK r27c
+        run: |
+          mkdir -p "$HOME/.ndk"
+          curl -fsSL https://dl.google.com/android/repository/android-ndk-r27c-linux.zip -o "$RUNNER_TEMP/ndk.zip"
+          unzip -q "$RUNNER_TEMP/ndk.zip" -d "$HOME/.ndk"
+          echo "ANDROID_SDK_ROOT=$ANDROID_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_ROOT=$HOME/.ndk/android-ndk-r27c" >> "$GITHUB_ENV"
+
+      - name: Build LGPL FFmpegKit AAR for ARMv7 and ARM64
+        working-directory: ffmpeg-source/android-8.1-lts
+        run: |
+          set -euo pipefail
+          ./android.sh --full --enable-android-media-codec --enable-android-zlib \
+            --disable-lib-gnutls \
+            --disable-lib-tesseract --disable-lib-leptonica \
+            --disable-lib-srt --disable-lib-chromaprint \
+            --disable-arm-v7a-neon --disable-x86 --disable-x86-64
+          AAR="prebuilt/bundle-android-aar/ffmpeg-kit/ffmpeg-kit.aar"
+          test -s "$AAR"
+          python3 - "$AAR" <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              names = set(z.namelist())
+              for abi in ("armeabi-v7a", "arm64-v8a"):
+                  if f"jni/{abi}/libffmpegkit.so" not in names:
+                      raise SystemExit(f"FFmpegKit AAR missing {abi}/libffmpegkit.so")
+          print("FFmpegKit AAR contains ARMv7 and ARM64 native runtimes.")
+          PY
+
+      - name: Upload universal FFmpegKit AAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: FFmpegKit-Universal-AAR
+          path: ffmpeg-source/android-8.1-lts/prebuilt/bundle-android-aar/ffmpeg-kit/ffmpeg-kit.aar
+          if-no-files-found: error
+          retention-days: 3
+
+  build-onnx-universal:
+    name: Build ONNX Runtime CPU/XNNPACK for ARMv7 and ARM64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - name: Checkout ONNX Runtime 1.31.1 source
+        uses: actions/checkout@v4
+        with:
+          repository: microsoft/onnxruntime
+          ref: v1.31.1
+          submodules: recursive
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Install ONNX Runtime build prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake ninja-build python3-pip \
+            python3-venv git curl unzip zip libprotobuf-dev protobuf-compiler
+
+      - name: Install Python build requirements
+        run: python3 -m pip install --break-system-packages -r tools/ci_build/requirements/pybind/requirements.txt
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Install Android NDK r27c
+        run: |
+          mkdir -p "$HOME/.ndk"
+          curl -fsSL https://dl.google.com/android/repository/android-ndk-r27c-linux.zip -o "$RUNNER_TEMP/ndk.zip"
+          unzip -q "$RUNNER_TEMP/ndk.zip" -d "$HOME/.ndk"
+          echo "ANDROID_NDK_HOME=$HOME/.ndk/android-ndk-r27c" >> "$GITHUB_ENV"
+
+      - name: Configure full ONNX Runtime CPU build with XNNPACK
+        run: |
+          cat > "$GITHUB_WORKSPACE/abi-build-settings.json" <<'JSON'
+          {
+            "build_abis": ["armeabi-v7a", "arm64-v8a"],
+            "android_min_sdk_version": 29,
+            "android_target_sdk_version": 35,
+            "build_params": [
+              "--android",
+              "--parallel",
+              "--cmake_generator=Ninja",
+              "--build_java",
+              "--build_shared_lib",
+              "--use_xnnpack",
+              "--skip_tests"
+            ]
+          }
+          JSON
+          sed -i 's/, "--use_vcpkg_ms_internal_asset_cache"//' tools/ci_build/github/android/build_aar_package.py
+
+      - name: Build universal ONNX Runtime AAR
+        run: |
+          set -euo pipefail
+          python3 tools/ci_build/github/android/build_aar_package.py \
+            --android_sdk_path "$ANDROID_HOME" \
+            --android_ndk_path "$ANDROID_NDK_HOME" \
+            --build_dir "$GITHUB_WORKSPACE/ort-build" \
+            "$GITHUB_WORKSPACE/abi-build-settings.json"
+          AAR="$(find "$GITHUB_WORKSPACE/ort-build/aar_out" -type f -name 'onnxruntime-android-1.31.1.aar' -print -quit)"
+          test -n "$AAR"
+          test -s "$AAR"
+          mkdir -p "$GITHUB_WORKSPACE/ort-output"
+          cp "$AAR" "$GITHUB_WORKSPACE/ort-output/onnxruntime-android-universal.aar"
+          python3 - "$GITHUB_WORKSPACE/ort-output/onnxruntime-android-universal.aar" <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              names = set(z.namelist())
+              for abi in ("armeabi-v7a", "arm64-v8a"):
+                  for lib in ("libonnxruntime.so", "libonnxruntime4j_jni.so"):
+                      if f"jni/{abi}/{lib}" not in names:
+                          raise SystemExit(f"ONNX Runtime AAR missing {abi}/{lib}")
+          print("ONNX Runtime AAR contains both CPU/XNNPACK ABIs.")
+          PY
+
+      - name: Upload universal ONNX Runtime AAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: ONNXRuntime-Universal-AAR
+          path: ort-output/onnxruntime-android-universal.aar
+          if-no-files-found: error
+          retention-days: 3
   build:
+    needs: [build-ffmpeg-universal, build-onnx-universal]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -68,6 +229,27 @@ jobs:
                   raise FileNotFoundError(f"Missing: {path}")
           print("Android project structure verified.")
           PY
+
+      - name: Download universal FFmpegKit AAR
+        uses: actions/download-artifact@v4
+        with:
+          name: FFmpegKit-Universal-AAR
+          path: ${{ runner.temp }}/ffmpeg-aar
+
+      - name: Download universal ONNX Runtime AAR
+        uses: actions/download-artifact@v4
+        with:
+          name: ONNXRuntime-Universal-AAR
+          path: ${{ runner.temp }}/onnx-aar
+
+      - name: Install verified universal native libraries
+        run: |
+          set -euo pipefail
+          mkdir -p app/libs
+          cp "$RUNNER_TEMP/ffmpeg-aar/ffmpeg-kit.aar" app/libs/ffmpeg-kit-full-universal.aar
+          cp "$RUNNER_TEMP/onnx-aar/onnxruntime-android-universal.aar" app/libs/onnxruntime-android-universal.aar
+          test -s app/libs/ffmpeg-kit-full-universal.aar
+          test -s app/libs/onnxruntime-android-universal.aar
 
       - name: Set up Android SDK and NDK
         uses: android-actions/setup-android@v3
@@ -144,9 +326,11 @@ jobs:
                           "Missing FFmpegKit runtime class in APK: " +
                           item.decode("ascii")
                       )
-              names = archive.namelist()
-              if not any(name.startswith("lib/arm64-v8a/") and "onnxruntime" in name for name in names):
-                  raise SystemExit("Missing ONNX Runtime arm64 native library")
+              names = set(archive.namelist())
+              for abi in ("armeabi-v7a", "arm64-v8a"):
+                  for lib in ("libonnxruntime.so", "libonnxruntime4j_jni.so", "libffmpegkit.so"):
+                      if f"lib/{abi}/{lib}" not in names:
+                          raise SystemExit(f"Missing {abi} native library: {lib}")
               if b"com/purevideo/offline/mdx/MdxEngine" not in dex:
                   raise SystemExit("Missing MDX-Net 3_9662 engine classes")
               if b"ai/onnxruntime/OrtEnvironment" not in dex:
@@ -174,6 +358,10 @@ jobs:
               "lib/arm64-v8a/libpython.zip.so",
               "lib/arm64-v8a/libffmpeg.so",
               "lib/arm64-v8a/libqjs.so",
+              "lib/armeabi-v7a/libpython.so",
+              "lib/armeabi-v7a/libpython.zip.so",
+              "lib/armeabi-v7a/libffmpeg.so",
+              "lib/armeabi-v7a/libqjs.so",
           )
           with zipfile.ZipFile(apks[0]) as archive:
               names = set(archive.namelist())
