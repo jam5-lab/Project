@@ -21,7 +21,7 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
-            abiFilters += listOf("arm64-v8a")
+            abiFilters += listOf("armeabi-v7a", "arm64-v8a")
         }
 
     }
@@ -78,13 +78,14 @@ dependencies {
     implementation("androidx.core:core-ktx:1.13.1")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("com.google.android.material:material:1.12.0")
-    implementation("dev.ffmpegkit-maintained:ffmpeg-kit-full:8.1.9")
+    implementation(files("libs/ffmpeg-kit-full-universal.aar"))
+    implementation("com.arthenica:smart-exception-java:0.2.1")
     // Official Maven Central yt-dlp runtime. The ffmpeg module supplies the
     // libffmpeg.so runtime expected by YoutubeDL.execute; FFmpegKit remains the
     // separate local media-processing engine used by PureVideo.
     implementation("io.github.junkfood02.youtubedl-android:library:0.18.1")
     implementation("io.github.junkfood02.youtubedl-android:ffmpeg:0.18.1")
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.31.1")
+    implementation(files("libs/onnxruntime-android-universal.aar"))
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
     testImplementation("junit:junit:4.13.2")
