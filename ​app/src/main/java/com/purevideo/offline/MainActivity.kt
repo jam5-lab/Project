@@ -86,6 +86,7 @@ class MainActivity : AppCompatActivity() {
     private val downloaderUpdateStarted = AtomicBoolean(false)
     private var selectedFormatIds: List<String> = emptyList()
     private var inspectedUrl: String? = null
+    private var inspectedTitle: String? = null
 
     private val picker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         selectedUris = uris.take(2)
@@ -316,6 +317,7 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread {
                     selectedFormatIds = selectors
                     inspectedUrl = video
+                    inspectedTitle = title
                     qualitySpinner.adapter = ArrayAdapter(
                         this, android.R.layout.simple_spinner_dropdown_item, labels
                     )
@@ -347,6 +349,7 @@ class MainActivity : AppCompatActivity() {
             statusText.text = "افحصي هذا الرابط أولاً لاستخراج دقاته المتاحة."
             return
         }
+        val sourceTitle = inspectedTitle?.takeIf { it.isNotBlank() }
         val selectedFormatId = selectedFormatIds.getOrNull(qualitySpinner.selectedItemPosition)
             ?: selectedFormatIds.first()
         val audioOnly = selectedRemoteAudioOnly
@@ -460,6 +463,7 @@ class MainActivity : AppCompatActivity() {
                         sourceUri = null,
                         audioOnly = audioOnly,
                         downloadedFile = readyFile,
+                        downloadedDisplayName = sourceTitle,
                         alreadyProcessing = true,
                         remoteCacheKey = remoteCacheKey
                     )
@@ -705,6 +709,7 @@ class MainActivity : AppCompatActivity() {
         sourceUri: Uri?,
         audioOnly: Boolean,
         downloadedFile: File? = null,
+        downloadedDisplayName: String? = null,
         alreadyProcessing: Boolean = false,
         remoteCacheKey: String? = null
     ) {
@@ -879,7 +884,9 @@ class MainActivity : AppCompatActivity() {
                     throw IOException("لم تُنشأ مقاطع صوتية صالحة للدمج.")
                 }
                 ensureNotCancelled()
+                // Use the title from link inspection before looking at temporary cache filenames.
                 val sourceName = sourceUri?.let { getSourceDisplayName(it) }
+                    ?: downloadedDisplayName
                     ?: downloadedFile?.let { getDownloadedSourceDisplayName(it) }
                     ?: "PureVideo"
                 val safeBaseName = sourceName
@@ -887,6 +894,7 @@ class MainActivity : AppCompatActivity() {
                     .substringBeforeLast('.', sourceName)
                     .replace(Regex("""[\\/:*?"<>|]"""), "_")
                     .trim()
+                    .trimEnd('.', ' ')
                     .ifBlank { "PureVideo" }
                 val output = File(
                     workDir,
@@ -1063,16 +1071,35 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun getSourceDisplayName(uri: Uri): String {
-        return try {
+    private fun getSourceDisplayName(uri: Uri): String? {
+        // Prefer the provider's real display name (SAF, Downloads, Photos, etc.).
+        val providerName = try {
             contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
                 if (cursor.moveToFirst()) {
                     val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                     if (index >= 0) cursor.getString(index)?.takeIf { it.isNotBlank() } else null
                 } else null
-            } ?: "PureVideo"
-        } catch (_: Exception) {
-            "PureVideo"
+            }
+        } catch (error: Exception) {
+            Log.w(TAG, "Could not read source display name from provider", error)
+            null
+        }
+        if (!providerName.isNullOrBlank()) return providerName
+
+        // Some document providers omit DISPLAY_NAME. Recover a real filename
+        // from document IDs/paths when available; never silently label it PureVideo.
+        val documentPath = runCatching {
+            if (android.provider.DocumentsContract.isDocumentUri(this, uri)) {
+                android.provider.DocumentsContract.getDocumentId(uri)
+                    .substringAfter(':', "")
+                    .takeIf { it.isNotBlank() }
+            } else null
+        }.getOrNull()
+        val candidate = documentPath?.substringAfterLast('/')
+            ?: uri.lastPathSegment?.substringAfterLast('/')
+        val decoded = candidate?.let { Uri.decode(it) }?.trim()
+        return decoded?.takeIf {
+            it.isNotBlank() && !it.matches(Regex("\\d+")) && !it.contains("://")
         }
     }
 
