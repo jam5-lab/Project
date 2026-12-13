@@ -277,7 +277,7 @@ private class CpuOrtSpectrogramModel(modelFile: File) : SpectrogramModel {
             val fallbackOpts = OrtSession.SessionOptions().apply {
                 setIntraOpNumThreads(threads)
                 setInterOpNumThreads(1)
-                setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+                setOptimizationLevel(OrtSession.SessionOptions.OptLevel.EXTENDED_OPT)
             }
             try { env.createSession(modelFile.absolutePath, fallbackOpts) } finally { fallbackOpts.close() }
         } finally {
