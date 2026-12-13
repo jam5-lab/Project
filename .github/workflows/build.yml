@@ -16,7 +16,8 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Unzip max-speed update
-        run: if [ -f PureVideo-MaxSpeed.zip ]; then unzip -o PureVideo-MaxSpeed.zip; fi
+        # Keep the repository's latest tracked source files; use the archive only to fill missing files.
+        run: if [ -f PureVideo-MaxSpeed.zip ]; then unzip -n PureVideo-MaxSpeed.zip; fi
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
