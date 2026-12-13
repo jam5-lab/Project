@@ -1,5 +1,6 @@
 package com.purevideo.offline
 
+import android.app.Activity
 import android.app.DownloadManager
 import android.content.BroadcastReceiver
 import android.content.ContentValues
@@ -88,21 +89,33 @@ class MainActivity : AppCompatActivity() {
     private var inspectedUrl: String? = null
     private var inspectedTitle: String? = null
 
-    private val picker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        selectedUris = uris.take(2)
-        selectedUri = selectedUris.firstOrNull()
-        selectedUris.forEach { uri ->
-            try {
-                contentResolver.takePersistableUriPermission(
-                    uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-            } catch (_: Exception) { /* Temporary read access remains available. */ }
-        }
-        statusText.text = when {
-            selectedUris.isEmpty() -> "لم يتم اختيار ملف"
-            uris.size > 2 -> "تم اختيار أول ملفين فقط. ستتم معالجتهما بالتتابع دون تشغيل عمليتين ثقيلتين معًا."
-            selectedUris.size == 2 -> "تم اختيار ملفين. ستتم معالجتهما بالتتابع دون إنترنت."
-            else -> "تم اختيار ملف واحد. جاهز للمعالجة دون إنترنت."
+    private val picker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val data = result.data
+            val uris = mutableListOf<Uri>()
+            data?.clipData?.let { clip ->
+                for (index in 0 until clip.itemCount) {
+                    clip.getItemAt(index).uri?.let { uris.add(it) }
+                }
+            }
+            if (uris.isEmpty()) data?.data?.let { uris.add(it) }
+
+            selectedUris = uris.take(2)
+            selectedUri = selectedUris.firstOrNull()
+            val grantedFlags = (data?.flags ?: 0) and (
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            )
+            selectedUris.forEach { uri ->
+                try {
+                    contentResolver.takePersistableUriPermission(uri, grantedFlags)
+                } catch (_: Exception) { /* Provider may grant temporary access only. */ }
+            }
+            statusText.text = when {
+                selectedUris.isEmpty() -> "لم يتم اختيار ملف"
+                uris.size > 2 -> "تم اختيار أول ملفين فقط. ستتم معالجتهما بالتتابع دون تشغيل عمليتين ثقيلتين معًا."
+                selectedUris.size == 2 -> "تم اختيار ملفين. ستتم معالجتهما بالتتابع دون إنترنت."
+                else -> "تم اختيار ملف واحد. جاهز للمعالجة دون إنترنت."
+            }
         }
     }
 
@@ -146,7 +159,20 @@ class MainActivity : AppCompatActivity() {
         checkForUpdates(showUpToDate = false)
 
         selectButton.setOnClickListener {
-            if (!processing.get()) picker.launch(arrayOf("video/*", "audio/*"))
+            if (!processing.get()) {
+                val pickIntent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "*/*"
+                    putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("video/*", "audio/*"))
+                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                    addFlags(
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                            Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                            Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                    )
+                }
+                picker.launch(pickIntent)
+            }
         }
         startButton.setOnClickListener {
             val files = selectedUris.ifEmpty { listOfNotNull(selectedUri) }
