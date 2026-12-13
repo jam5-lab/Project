@@ -41,6 +41,8 @@ jobs:
         uses: android-actions/setup-android@v3
         with:
           packages: platform-tools
+      - name: Install Android SDK platforms for native builds
+        run: sdkmanager --install "platforms;android-35" "build-tools;35.0.0"
 
       - name: Install Android NDK r27c
         run: |
@@ -255,6 +257,8 @@ jobs:
         uses: android-actions/setup-android@v3
         with:
           packages: platform-tools
+      - name: Install Android SDK platform for app build
+        run: sdkmanager --install "platforms;android-35" "build-tools;35.0.0"
 
       - name: Confirm MDX-Net CPU integration sources
         run: |
@@ -391,6 +395,7 @@ jobs:
         run: cp app/build/outputs/apk/release/app-release.apk app/build/outputs/apk/release/PureVideo.apk
 
       - name: Publish latest APK for in-app updates
+        if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: pv-${{ github.run_number }}
