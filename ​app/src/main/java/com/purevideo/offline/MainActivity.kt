@@ -890,7 +890,6 @@ class MainActivity : AppCompatActivity() {
                     ?: downloadedFile?.let { getDownloadedSourceDisplayName(it) }
                     ?: "PureVideo"
                 val safeBaseName = sourceName
-                    .substringAfterLast('/')
                     .substringBeforeLast('.', sourceName)
                     .replace(Regex("""[\\/:*?"<>|]"""), "_")
                     .trim()
