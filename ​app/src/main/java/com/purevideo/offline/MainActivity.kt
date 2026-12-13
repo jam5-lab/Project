@@ -86,6 +86,7 @@ class MainActivity : AppCompatActivity() {
     private val downloaderUpdateStarted = AtomicBoolean(false)
     private var selectedFormatIds: List<String> = emptyList()
     private var inspectedUrl: String? = null
+    private var inspectedTitle: String? = null
 
     private val picker = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         selectedUris = uris.take(2)
@@ -316,6 +317,7 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread {
                     selectedFormatIds = selectors
                     inspectedUrl = video
+                    inspectedTitle = title
                     qualitySpinner.adapter = ArrayAdapter(
                         this, android.R.layout.simple_spinner_dropdown_item, labels
                     )
@@ -347,6 +349,7 @@ class MainActivity : AppCompatActivity() {
             statusText.text = "افحصي هذا الرابط أولاً لاستخراج دقاته المتاحة."
             return
         }
+        val sourceTitle = inspectedTitle?.takeIf { it.isNotBlank() }
         val selectedFormatId = selectedFormatIds.getOrNull(qualitySpinner.selectedItemPosition)
             ?: selectedFormatIds.first()
         val audioOnly = selectedRemoteAudioOnly
@@ -460,6 +463,7 @@ class MainActivity : AppCompatActivity() {
                         sourceUri = null,
                         audioOnly = audioOnly,
                         downloadedFile = readyFile,
+                        downloadedDisplayName = sourceTitle,
                         alreadyProcessing = true,
                         remoteCacheKey = remoteCacheKey
                     )
@@ -670,6 +674,23 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** Returns the MIME type of the first video stream, or null when it cannot be read. */
+    private fun getVideoMimeType(file: File): String? {
+        val extractor = MediaExtractor()
+        return try {
+            extractor.setDataSource(file.absolutePath)
+            (0 until extractor.trackCount)
+                .asSequence()
+                .map { extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME).orEmpty() }
+                .firstOrNull { it.startsWith("video/", ignoreCase = true) }
+        } catch (error: Exception) {
+            Log.w(TAG, "Could not inspect source video codec; using H.264 output.", error)
+            null
+        } finally {
+            extractor.release()
+        }
+    }
+
     /**
      * Muxes separate streams with stream-copy first. If the source video codec
      * cannot be placed in MP4, retry with H.264 encoding for container compatibility.
@@ -705,6 +726,7 @@ class MainActivity : AppCompatActivity() {
         sourceUri: Uri?,
         audioOnly: Boolean,
         downloadedFile: File? = null,
+        downloadedDisplayName: String? = null,
         alreadyProcessing: Boolean = false,
         remoteCacheKey: String? = null
     ) {
@@ -880,6 +902,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 ensureNotCancelled()
                 val sourceName = sourceUri?.let { getSourceDisplayName(it) }
+                    ?: downloadedDisplayName
                     ?: downloadedFile?.let { getDownloadedSourceDisplayName(it) }
                     ?: "PureVideo"
                 val safeBaseName = sourceName
@@ -901,11 +924,20 @@ class MainActivity : AppCompatActivity() {
                             "-map 0:a:0 -vn -c:a libmp3lame -b:a 192k ${quote(output.absolutePath)}"
                     )
                 } else {
+                    // Preserve fast stream-copy for AVC; convert AV1/HEVC/unknown codecs
+                    // to H.264 so exported MP4s play on older Android phones.
+                    val sourceVideoMime = getVideoMimeType(input)
+                    val videoCodecArgs = if (sourceVideoMime == "video/avc") {
+                        "-c:v copy "
+                    } else {
+                        "-c:v libx264 -preset ultrafast -crf 18 -pix_fmt yuv420p "
+                    }
                     runFfmpeg(
                         "-hide_banner -nostdin -loglevel error -y -i ${quote(input.absolutePath)} " +
                             "-f concat -safe 0 -i ${quote(concatList.absolutePath)} " +
-                            "-map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -b:a 192k " +
-                            "-shortest -movflags +faststart ${quote(output.absolutePath)}"
+                            "-map 0:v:0 -map 1:a:0 " + videoCodecArgs +
+                            "-c:a aac -b:a 192k -shortest -movflags +faststart " +
+                            "${quote(output.absolutePath)}"
                     )
                 }
                 finalMuxMs += SystemClock.elapsedRealtime() - finalMuxStartedAt
