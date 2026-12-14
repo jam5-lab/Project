@@ -34,10 +34,10 @@ internal static class PureVideoLauncher
         if (!RunCheck(python, "-c \"" + check + "\""))
             return Fail("مكتبات Python المطلوبة غير مكتملة. المطلوب: FastAPI وUvicorn وpython-multipart وDemucs وPyTorch وtorchaudio وNumPy.\nPython: " + python);
 
-        if (!CommandExists("ffmpeg"))
-            return Fail("لم يتم العثور على ffmpeg في PATH. أضيفي مجلد bin الخاص بـ FFmpeg إلى PATH.");
-        if (!CommandExists("ffprobe"))
-            return Fail("لم يتم العثور على ffprobe في PATH. تأكدي أن مجلد bin الخاص بـ FFmpeg موجود في PATH.");
+        if (!EnsureFfmpegPath())
+            return Fail("لم أجد ffmpeg.exe وffprobe.exe. بحثت في PATH ومجلد WinGet المعتاد؛ تحققي من تثبيت FFmpeg.");
+
+
 
         Console.WriteLine("PureVideo Windows — تشغيل محلي");
         Console.WriteLine("Python: " + python);
@@ -82,6 +82,30 @@ internal static class PureVideoLauncher
             return p.ExitCode == 0;
         }
         catch { return false; }
+    }
+
+    private static bool EnsureFfmpegPath()
+    {
+        if (CommandExists("ffmpeg") && CommandExists("ffprobe")) return true;
+        try
+        {
+            string packages = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Microsoft", "WinGet", "Packages");
+            if (!Directory.Exists(packages)) return false;
+            foreach (string ffmpeg in Directory.GetFiles(packages, "ffmpeg.exe", SearchOption.AllDirectories))
+            {
+                string dir = Path.GetDirectoryName(ffmpeg);
+                if (File.Exists(Path.Combine(dir, "ffprobe.exe")))
+                {
+                    string path = Environment.GetEnvironmentVariable("PATH") ?? "";
+                    Environment.SetEnvironmentVariable("PATH", dir + Path.PathSeparator + path);
+                    return true;
+                }
+            }
+        }
+        catch { }
+        return false;
     }
 
     private static bool CommandExists(string name)
