@@ -63,7 +63,7 @@ jobs:
       - name: Smoke test bundled EXE
         shell: pwsh
         run: |
-          $exe = (Resolve-Path "win_src/dist/PureVideo/PureVideo.exe").Path
+          $exe = (Resolve-Path "win_src/dist/PureVideoSmoke/PureVideoSmoke.exe").Path
           $stdout = Join-Path $env:RUNNER_TEMP "purevideo-smoke-out.log"
           $stderr = Join-Path $env:RUNNER_TEMP "purevideo-smoke-err.log"
           $process = Start-Process -FilePath $exe -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
