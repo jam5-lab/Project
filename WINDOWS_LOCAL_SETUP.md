@@ -1,23 +1,33 @@
-# PureVideo for Windows — local Python launch
+# PureVideo Windows — Local Dependencies Edition
 
-This launcher runs the existing FastAPI + Demucs application with the Python environment already installed on the PC. It does not package Python, PyTorch, or Demucs into a large PyInstaller folder.
+## Included
+- Small PureVideo.exe launcher.
+- PureVideo application source and web interface.
+- No bundled FFmpeg, FFprobe, Python, PyTorch, Demucs, yt-dlp, or Deno binaries.
+
+## Required on the PC
+- Python with: fastapi, uvicorn[standard], python-multipart, numpy, demucs, torch, torchaudio.
+- FFmpeg and FFprobe available on Windows PATH.
+- Optional for public links: yt-dlp and Deno available on PATH.
 
 ## Start
+1. Extract the complete ZIP to a normal folder.
+2. Double-click PureVideo.exe.
+3. Keep the console window open while using PureVideo.
+4. The browser opens at http://127.0.0.1:8000.
+5. Press Ctrl+C in the console to stop the app.
 
-1. Keep the repository folders together, including `colab/purevideo_colab.py` and `colab/web/index.html`.
-2. Make sure the Python environment contains: `fastapi`, `uvicorn[standard]`, `python-multipart`, `numpy`, `demucs`, `torch`, `torchaudio`, and `yt-dlp`.
-3. Make sure `ffmpeg` and `ffprobe` are available on Windows PATH.
-4. Double-click `run_purevideo_windows.bat`.
+The launcher checks the project .venv\Scripts\python.exe first, then %USERPROFILE%\Desktop\PureVideo\.venv\Scripts\python.exe, then Python on PATH. It checks the required Python imports and FFmpeg tools before starting.
 
-The launcher checks the project-local `.venv` first, then `%USERPROFILE%\Desktop\PureVideo\.venv`. It adds that environment's Scripts folder to PATH so command-line tools installed by pip can be found.
+## Privacy and operation
+- Local files are processed on this PC through 127.0.0.1.
+- Local files are not uploaded to a cloud service.
+- Public links require internet access for source download; separation is still performed locally.
+- The original file is not deleted.
+- The launcher does not install or replace dependencies.
 
-## Local processing and links
-
-- The app binds to `127.0.0.1`; it is intended to stay on the local PC.
-- Local file processing uses the installed Python packages and FFmpeg.
-- Public-link inspection/download additionally requires `yt-dlp`; some sites may also require Deno.
-- Keep the console window open while using the app. Close it with Ctrl+C when finished.
-
-## Important
-
-This launcher does not install dependencies automatically and does not change the Demucs `htdemucs` model or its accuracy settings. The first successful run should be tested with a short local media file before using long videos.
+## Limitations
+- Model: Demucs htdemucs.
+- CUDA is used when PyTorch detects it; otherwise CPU is used.
+- Separation quality depends on the source recording; complete removal of every trace of music is not guaranteed.
+- DRM/login-protected sources are not bypassed.
