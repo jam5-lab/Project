@@ -47,8 +47,8 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
-          python -m pip install fastapi "uvicorn[standard]" python-multipart demucs yt-dlp pyinstaller
-          python -c "import fastapi, python_multipart, demucs, torch, torchaudio, yt_dlp; print('Dependencies OK; torch', torch.__version__)"
+          python -m pip install numpy fastapi "uvicorn[standard]" python-multipart demucs yt-dlp pyinstaller
+          python -c "import numpy, fastapi, python_multipart, demucs, torch, torchaudio, yt_dlp; print('Dependencies OK; numpy', numpy.__version__, 'torch', torch.__version__)"
 
       - name: Prepare source and build portable app
         shell: pwsh
@@ -57,14 +57,16 @@ jobs:
           Copy-Item "colab/purevideo_colab.py" "win_src/purevideo_colab.py" -Force
           Copy-Item "colab/web" "win_src/web" -Recurse -Force
           Set-Location "win_src"
-          pyinstaller --noconfirm --clean --onedir --noconsole --name PureVideo --add-data "web;web" --add-binary "tools/ffmpeg.exe;." --add-binary "tools/ffprobe.exe;." --add-binary "tools/yt-dlp.exe;." --add-binary "tools/deno.exe;." --collect-all fastapi --collect-all starlette --collect-all multipart --collect-all python_multipart --collect-all uvicorn --collect-all demucs --collect-all dora --collect-all julius --collect-all openunmix --collect-all torch --collect-all torchaudio --collect-all yt_dlp purevideo_colab.py
-          if (-not (Test-Path "dist/PureVideo/PureVideo.exe")) { throw "PureVideo.exe was not created." }
+          pyinstaller --noconfirm --clean --onedir --console --name PureVideoSmoke --add-data "web;web" --add-binary "tools/ffmpeg.exe;." --add-binary "tools/ffprobe.exe;." --add-binary "tools/yt-dlp.exe;." --add-binary "tools/deno.exe;." --collect-all fastapi --collect-all starlette --collect-all multipart --collect-all python_multipart --collect-all uvicorn --collect-all demucs --collect-all dora --collect-all julius --collect-all openunmix --collect-all torch --collect-all torchaudio --collect-all yt_dlp purevideo_colab.py
+          if (-not (Test-Path "dist/PureVideoSmoke/PureVideoSmoke.exe")) { throw "PureVideo.exe was not created." }
 
       - name: Smoke test bundled EXE
         shell: pwsh
         run: |
           $exe = (Resolve-Path "win_src/dist/PureVideo/PureVideo.exe").Path
-          $process = Start-Process -FilePath $exe -PassThru
+          $stdout = Join-Path $env:RUNNER_TEMP "purevideo-smoke-out.log"
+          $stderr = Join-Path $env:RUNNER_TEMP "purevideo-smoke-err.log"
+          $process = Start-Process -FilePath $exe -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
           try {
             $ready = $false
             for ($i = 0; $i -lt 30; $i++) {
@@ -73,13 +75,20 @@ jobs:
                 $status = Invoke-RestMethod "http://127.0.0.1:8000/api/status" -TimeoutSec 3
                 if ($status.ok -eq $true) { $ready = $true; break }
               } catch {}
-              if ($process.HasExited) { throw "PureVideo.exe exited during startup." }
+              if ($process.HasExited) { Get-Content $stdout, $stderr -ErrorAction SilentlyContinue; throw "PureVideo.exe exited during startup (exit $($process.ExitCode))." }
             }
-            if (-not $ready) { throw "PureVideo.exe did not expose /api/status." }
+            if (-not $ready) { Get-Content $stdout, $stderr -ErrorAction SilentlyContinue; throw "PureVideo.exe did not expose /api/status." }
             Write-Host "PureVideo EXE startup smoke test passed."
           } finally {
             if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force }
           }
+
+      - name: Build windowed release after console smoke test
+        shell: pwsh
+        run: |
+          Set-Location "win_src"
+          pyinstaller --noconfirm --clean --onedir --noconsole --name PureVideo --add-data "web;web" --add-binary "tools/ffmpeg.exe;." --add-binary "tools/ffprobe.exe;." --add-binary "tools/yt-dlp.exe;." --add-binary "tools/deno.exe;." --collect-all fastapi --collect-all starlette --collect-all multipart --collect-all python_multipart --collect-all uvicorn --collect-all demucs --collect-all dora --collect-all julius --collect-all openunmix --collect-all torch --collect-all torchaudio --collect-all yt_dlp --hidden-import numpy purevideo_colab.py
+          if (-not (Test-Path "dist/PureVideo/PureVideo.exe")) { throw "Final PureVideo.exe was not created." }
 
       - name: Upload PureVideo Windows package
         uses: actions/upload-artifact@v4
