@@ -9,27 +9,30 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import uuid
 from pathlib import Path
 from typing import Optional
 from urllib.parse import urlsplit
 
-import torch
+# حماية تطبيقات ويندوز (--noconsole) حيث تكون sys.stdout و sys.stderr بقيمة None
+# وهذا يمنع تعطل مكتبات uvicorn و torch عند الطباعة في PyInstaller
+if sys.stdout is None:
+    sys.stdout = open(os.devnull, "w", encoding="utf-8")
+if sys.stderr is None:
+    sys.stderr = open(os.devnull, "w", encoding="utf-8")
+
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
 from starlette.background import BackgroundTask
 import uvicorn
 
-# توجيه PyTorch لاستغلال كافة أنوية المعالج بأقصى سرعة ممكنة على الـ CPU فقط
 CPU_CORES = os.cpu_count() or 4
-torch.set_num_threads(CPU_CORES)
-torch.set_num_interop_threads(1)
-
 APP_DIR = Path(__file__).resolve().parent
 WEB_DIR = APP_DIR / "web"
 MAX_UPLOAD_MB = int(os.getenv("PUREVIDEO_MAX_UPLOAD_MB", "1024"))
-app = FastAPI(title="PureVideo Web Test API", version="1.2.0")
+app = FastAPI(title="PureVideo Web Test API", version="1.2.1")
 JOBS: dict[str, dict] = {}
 JOBS_LOCK = threading.Lock()
 
@@ -52,6 +55,12 @@ def get_cpu_separator():
     if _CACHED_SEPARATOR is None:
         with _SEPARATOR_LOCK:
             if _CACHED_SEPARATOR is None:
+                import torch
+                torch.set_num_threads(CPU_CORES)
+                try:
+                    torch.set_num_interop_threads(1)
+                except Exception:
+                    pass
                 from demucs.api import Separator
                 _CACHED_SEPARATOR = Separator(
                     model="htdemucs",
@@ -135,6 +144,7 @@ def quality_options(info: dict) -> list[dict]:
 
 def separate_media(source: Path, work: Path) -> Path:
     """عزل الصوت على الـ CPU فقط بأقصى سرعة مع الحفاظ على جودة htdemucs الأصلية 100%."""
+    import torch
     from demucs.audio import save_audio
 
     stem_dir = work / "separated" / "htdemucs" / source.stem
@@ -216,7 +226,7 @@ def status():
     return {
         "ok": True,
         "service": "PureVideo",
-        "version": "1.2.0",
+        "version": "1.2.1",
         "engine": f"Demucs htdemucs (CPU x{CPU_CORES})",
         "link_inspection": True,
     }
@@ -343,11 +353,20 @@ def job_download(job_id: str):
 
 
 def start_server(port: int = 8000, host: str = "0.0.0.0"):
-    config = uvicorn.Config(app, host=host, port=port, log_level="info")
+    config = uvicorn.Config(app, host=host, port=port, log_level="warning")
     server = uvicorn.Server(config)
     thread = threading.Thread(target=server.run, daemon=True)
     thread.start()
     return thread
+
+
+def _warm_up_model():
+    """تجهيز النموذج في الذاكرة بهدوء بعد إقلاع السيرفر دون تعطيل استجابة الواجهة."""
+    time.sleep(4.0)
+    try:
+        get_cpu_separator()
+    except Exception:
+        pass
 
 
 if __name__ == "__main__":
@@ -355,10 +374,8 @@ if __name__ == "__main__":
     if getattr(sys, "frozen", False):
         bundled_dir = Path(getattr(sys, "_MEIPASS", APP_DIR))
         os.environ["PATH"] = str(bundled_dir) + os.pathsep + os.environ.get("PATH", "")
-    # تحميل النموذج في الخلفية فور تشغيل البرنامج ليكون جاهزاً فوراً لأول فيديو
-    threading.Thread(target=get_cpu_separator, daemon=True).start()
     server_thread = start_server(host="127.0.0.1")
-    import time
+    threading.Thread(target=_warm_up_model, daemon=True).start()
     import webbrowser
     time.sleep(1.0)
     webbrowser.open("http://127.0.0.1:8000")
