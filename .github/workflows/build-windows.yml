@@ -95,3 +95,5 @@ jobs:
         with:
           name: PureVideo-Windows-EXE
           path: win_src/dist/PureVideo/
+
+# Release packaging trigger: build the tested Windows EXE package when this workflow changes.
