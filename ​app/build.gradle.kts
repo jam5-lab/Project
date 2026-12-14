@@ -23,6 +23,7 @@ android {
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
+
     }
 
     signingConfigs {
@@ -37,8 +38,8 @@ android {
                 ?: throw GradleException("PV_KEYSTORE_PASSWORD is missing")
             keyAlias = System.getenv("PV_KEYSTORE_ALIAS")
                 ?: throw GradleException("PV_KEYSTORE_ALIAS is missing")
-            keyPassword = System.getenv("PV_KEYSTORE_PASSWORD")
-                ?: throw GradleException("PV_KEYSTORE_PASSWORD is missing")
+            keyPassword = System.getenv("PV_KEY_PASSWORD")
+                ?: throw GradleException("PV_KEY_PASSWORD is missing")
         }
     }
 
@@ -65,17 +66,10 @@ android {
         jvmTarget = "17"
     }
 
+
     packaging {
         jniLibs {
-            // ضغط المكتبات الأصلية داخل الـ APK لتقليل حجم ملف التحميل بشكل كبير
             useLegacyPackaging = true
-        }
-        resources {
-            excludes += listOf(
-                "META-INF/LICENSE*",
-                "META-INF/NOTICE*",
-                "META-INF/*.kotlin_module"
-            )
         }
     }
 }
