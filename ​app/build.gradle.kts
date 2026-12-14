@@ -23,29 +23,33 @@ android {
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
-
     }
 
+    val hasReleaseKeystore = !System.getenv("PV_KEYSTORE_PATH").isNullOrBlank() &&
+        !System.getenv("PV_KEYSTORE_ALIAS").isNullOrBlank()
+
     signingConfigs {
-        create("release") {
-            enableV1Signing = true
-            enableV2Signing = true
-            enableV3Signing = true
-            val keystorePath = System.getenv("PV_KEYSTORE_PATH")
-                ?: throw GradleException("PV_KEYSTORE_PATH is missing")
-            storeFile = file(keystorePath)
-            storePassword = System.getenv("PV_KEYSTORE_PASSWORD")
-                ?: throw GradleException("PV_KEYSTORE_PASSWORD is missing")
-            keyAlias = System.getenv("PV_KEYSTORE_ALIAS")
-                ?: throw GradleException("PV_KEYSTORE_ALIAS is missing")
-            keyPassword = System.getenv("PV_KEY_PASSWORD")
-                ?: throw GradleException("PV_KEY_PASSWORD is missing")
+        if (hasReleaseKeystore) {
+            create("release") {
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
+                storeFile = file(System.getenv("PV_KEYSTORE_PATH"))
+                storePassword = System.getenv("PV_KEYSTORE_PASSWORD") ?: ""
+                keyAlias = System.getenv("PV_KEYSTORE_ALIAS")
+                keyPassword = System.getenv("PV_KEY_PASSWORD")
+                    ?: System.getenv("PV_KEYSTORE_PASSWORD") ?: ""
+            }
         }
     }
 
     buildTypes {
         release {
-            signingConfig = signingConfigs.getByName("release")
+            signingConfig = if (hasReleaseKeystore) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -65,7 +69,6 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
-
 
     packaging {
         jniLibs {
