@@ -26,7 +26,7 @@ android {
     }
 
     val hasReleaseKeystore = !System.getenv("PV_KEYSTORE_PATH").isNullOrBlank() &&
-        !System.getenv("PV_KEYSTORE_ALIAS").isNullOrBlank()
+        !System.getenv("PV_KEY_ALIAS").isNullOrBlank()
 
     signingConfigs {
         if (hasReleaseKeystore) {
@@ -36,7 +36,7 @@ android {
                 enableV3Signing = true
                 storeFile = file(System.getenv("PV_KEYSTORE_PATH"))
                 storePassword = System.getenv("PV_KEYSTORE_PASSWORD") ?: ""
-                keyAlias = System.getenv("PV_KEYSTORE_ALIAS")
+                keyAlias = System.getenv("PV_KEY_ALIAS")
                 keyPassword = System.getenv("PV_KEY_PASSWORD")
                     ?: System.getenv("PV_KEYSTORE_PASSWORD") ?: ""
             }
