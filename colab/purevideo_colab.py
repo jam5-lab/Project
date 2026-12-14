@@ -14,18 +14,28 @@ from pathlib import Path
 from typing import Optional
 from urllib.parse import urlsplit
 
+import torch
 from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse
 from starlette.background import BackgroundTask
-from fastapi.middleware.cors import CORSMiddleware
 import uvicorn
+
+# توجيه PyTorch لاستغلال كافة أنوية المعالج بأقصى سرعة ممكنة على الـ CPU فقط
+CPU_CORES = os.cpu_count() or 4
+torch.set_num_threads(CPU_CORES)
+torch.set_num_interop_threads(1)
 
 APP_DIR = Path(__file__).resolve().parent
 WEB_DIR = APP_DIR / "web"
 MAX_UPLOAD_MB = int(os.getenv("PUREVIDEO_MAX_UPLOAD_MB", "1024"))
-app = FastAPI(title="PureVideo Web Test API", version="1.1.0")
+app = FastAPI(title="PureVideo Web Test API", version="1.2.0")
 JOBS: dict[str, dict] = {}
 JOBS_LOCK = threading.Lock()
+
+# تخزين نموذج العزل في الذاكرة مرة واحدة لتسريع المعالجة المتكررة بدون إعادة تحميل
+_CACHED_SEPARATOR = None
+_SEPARATOR_LOCK = threading.Lock()
 
 app.add_middleware(
     CORSMiddleware,
@@ -34,6 +44,22 @@ app.add_middleware(
     allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
+
+
+def get_cpu_separator():
+    """تحميل نموذج htdemucs مرة واحدة في الذاكرة للعمل على الـ CPU بأقصى سرعة."""
+    global _CACHED_SEPARATOR
+    if _CACHED_SEPARATOR is None:
+        with _SEPARATOR_LOCK:
+            if _CACHED_SEPARATOR is None:
+                from demucs.api import Separator
+                _CACHED_SEPARATOR = Separator(
+                    model="htdemucs",
+                    device="cpu",
+                    jobs=CPU_CORES,
+                    progress=False,
+                )
+    return _CACHED_SEPARATOR
 
 
 def tool_command(name: str) -> str:
@@ -108,31 +134,29 @@ def quality_options(info: dict) -> list[dict]:
 
 
 def separate_media(source: Path, work: Path) -> Path:
-    # Accuracy-first profile: retain the original htdemucs model and default inference settings.
-    stem_dir = work / "separated"
-    try:
-        import torch
-        device = "cuda" if torch.cuda.is_available() else "cpu"
-    except Exception:
-        device = "cpu"
+    """عزل الصوت على الـ CPU فقط بأقصى سرعة مع الحفاظ على جودة htdemucs الأصلية 100%."""
+    from demucs.audio import save_audio
 
-    demucs_args = [
-        "-n", "htdemucs",
-        "--two-stems=vocals",
-        "--device", device,
-        "-o", str(stem_dir), str(source)
-    ]
-    if getattr(sys, "frozen", False):
-        # A frozen EXE cannot be re-entered as "python -m demucs".
-        from demucs.separate import main as demucs_main
-        demucs_main(demucs_args)
-    else:
-        run([sys.executable, "-m", "demucs", *demucs_args], timeout=60 * 60)
+    stem_dir = work / "separated" / "htdemucs" / source.stem
+    stem_dir.mkdir(parents=True, exist_ok=True)
+    vocal = stem_dir / "vocals.wav"
 
-    vocal = stem_dir / "htdemucs" / source.stem / "vocals.wav"
+    separator = get_cpu_separator()
+
+    with torch.inference_mode():
+        _, separated = separator.separate_audio_file(source)
+
+    save_audio(
+        separated["vocals"],
+        str(vocal),
+        samplerate=separator.samplerate,
+        clip="rescale",
+    )
+
     if not vocal.exists() or vocal.stat().st_size == 0:
         raise RuntimeError("لم يُنتج نموذج الفصل مسار الكلام.")
     return vocal
+
 
 def is_video(path: Path) -> bool:
     result = run([
@@ -192,8 +216,8 @@ def status():
     return {
         "ok": True,
         "service": "PureVideo",
-        "version": "1.1.0",
-        "engine": "Demucs htdemucs",
+        "version": "1.2.0",
+        "engine": f"Demucs htdemucs (CPU x{CPU_CORES})",
         "link_inspection": True,
     }
 
@@ -273,13 +297,12 @@ def process_url_start(url: str = Form(...), quality: str = Form("best")):
     return create_job(work, lambda: download_and_process_url(safe_url, quality, work))
 
 
-
-
 def create_job(work: Path, worker):
     job_id = uuid.uuid4().hex
     with JOBS_LOCK:
-        JOBS[job_id] = {"state":"queued","stage":"في قائمة الانتظار","error":None,
-                        "output":None,"work":str(work)}
+        JOBS[job_id] = {"state": "queued", "stage": "في قائمة الانتظار", "error": None,
+                        "output": None, "work": str(work)}
+
     def execute():
         try:
             with JOBS_LOCK:
@@ -293,7 +316,7 @@ def create_job(work: Path, worker):
             with JOBS_LOCK:
                 JOBS[job_id].update(state="failed", stage="تعذرت المعالجة", error=str(exc)[-3500:])
     threading.Thread(target=execute, daemon=True).start()
-    return {"job_id":job_id,"state":"queued"}
+    return {"job_id": job_id, "state": "queued"}
 
 
 @app.get("/api/jobs/{job_id}")
@@ -302,7 +325,7 @@ def job_status(job_id: str):
         job = JOBS.get(job_id)
         if not job:
             raise HTTPException(status_code=404, detail="مهمة المعالجة غير موجودة أو انتهت الجلسة.")
-        return {k:job[k] for k in ("state","stage","error")}
+        return {k: job[k] for k in ("state", "stage", "error")}
 
 
 @app.get("/api/jobs/{job_id}/download")
@@ -314,7 +337,7 @@ def job_download(job_id: str):
         output, work = Path(job["output"]), Path(job["work"])
     if not output.is_file():
         raise HTTPException(status_code=404, detail="الملف الناتج غير موجود.")
-    return FileResponse(output, media_type="video/mp4" if output.suffix==".mp4" else "audio/mpeg",
+    return FileResponse(output, media_type="video/mp4" if output.suffix == ".mp4" else "audio/mpeg",
                         filename=output.name,
                         background=BackgroundTask(shutil.rmtree, work, ignore_errors=True))
 
@@ -332,6 +355,8 @@ if __name__ == "__main__":
     if getattr(sys, "frozen", False):
         bundled_dir = Path(getattr(sys, "_MEIPASS", APP_DIR))
         os.environ["PATH"] = str(bundled_dir) + os.pathsep + os.environ.get("PATH", "")
+    # تحميل النموذج في الخلفية فور تشغيل البرنامج ليكون جاهزاً فوراً لأول فيديو
+    threading.Thread(target=get_cpu_separator, daemon=True).start()
     server_thread = start_server(host="127.0.0.1")
     import time
     import webbrowser
