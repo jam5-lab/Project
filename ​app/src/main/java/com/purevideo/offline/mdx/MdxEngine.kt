@@ -63,12 +63,12 @@ object MdxEngine {
                         activeJob = coroutineContext[Job]
                         try {
                             separator.demix(source, COMPENSATE, PrimarySink { _, left, right, count ->
-                            // The model's input is compensated; restore the original level.
-                            for (i in 0 until count) {
-                                left[i] /= COMPENSATE
-                                right[i] /= COMPENSATE
-                            }
-                            writer.write(left, right, 0, count)
+                                // The model's input is compensated; restore the original level.
+                                for (i in 0 until count) {
+                                    left[i] /= COMPENSATE
+                                    right[i] /= COMPENSATE
+                                }
+                                writer.write(left, right, 0, count)
                             }) { done, total -> progress(done, total) }
                         } finally {
                             activeJob = null
@@ -245,7 +245,7 @@ object MdxEngine {
     }
 }
 
-/** ONNX Runtime session tuned for mobile ARM64 CPU with XNNPACK and cached optimized graph. */
+/** ONNX Runtime session tuned strictly for mobile ARM64 CPU performance (Zero-Copy Tensor reuse). */
 private class CpuOrtSpectrogramModel(modelFile: File) : SpectrogramModel {
     private val env = OrtEnvironment.getEnvironment()
     private val session: OrtSession
@@ -253,12 +253,21 @@ private class CpuOrtSpectrogramModel(modelFile: File) : SpectrogramModel {
     override val input: FloatBuffer = allocate(4 * 2048 * 256)
     override val output: FloatBuffer = allocate(4 * 2048 * 256)
 
+    // إعادة استخدام نفس الـ Tensor طوال الجلسة لتجنب إعادة إنشائه في كل نافذة صوتية
+    private val reusableInputTensor: OnnxTensor
+    private val inputMap: Map<String, OnnxTensor>
+
     init {
-        val threads = minOf(6, Runtime.getRuntime().availableProcessors()).coerceAtLeast(1)
-        val options = OrtSession.SessionOptions()
-        options.setIntraOpNumThreads(threads)
-        options.setInterOpNumThreads(1)
-        options.setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+        // حصر الخيوط على أنوية الأداء العالي (2 إلى 4) لتجنب تباطؤ أنوية الكفاءة البطيئة
+        val threads = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(2, 4)
+        val options = OrtSession.SessionOptions().apply {
+            setIntraOpNumThreads(threads)
+            setInterOpNumThreads(1)
+            setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+            setCpuMemArena(true)
+            setMemoryPatternOptimization(true)
+        }
+
         val optimizedFile = File(modelFile.parentFile, "UVR_MDXNET_3_9662.optimized.ort")
         val sourcePath = if (optimizedFile.isFile && optimizedFile.length() > 0L) {
             optimizedFile.absolutePath
@@ -266,39 +275,47 @@ private class CpuOrtSpectrogramModel(modelFile: File) : SpectrogramModel {
             try { options.setOptimizedModelFilePath(optimizedFile.absolutePath) } catch (_: Throwable) {}
             modelFile.absolutePath
         }
+
         try {
             options.addXnnpack(mapOf("intra_op_num_threads" to threads.toString()))
         } catch (_: Throwable) {}
+
         session = try {
             env.createSession(sourcePath, options)
         } catch (_: Throwable) {
-            // Fallback without cached optimized file if ORT version/ABI changed
             optimizedFile.delete()
             val fallbackOpts = OrtSession.SessionOptions().apply {
                 setIntraOpNumThreads(threads)
                 setInterOpNumThreads(1)
                 setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+                setCpuMemArena(true)
+                setMemoryPatternOptimization(true)
             }
             try { env.createSession(modelFile.absolutePath, fallbackOpts) } finally { fallbackOpts.close() }
         } finally {
             options.close()
         }
+
+        input.rewind()
+        reusableInputTensor = OnnxTensor.createTensor(env, input, longArrayOf(1, 4, 2048, 256))
+        inputMap = mapOf("input" to reusableInputTensor)
     }
 
     override suspend fun run(input: FloatBuffer, output: FloatBuffer) {
         input.rewind()
-        OnnxTensor.createTensor(env, input, longArrayOf(1, 4, 2048, 256)).use { tensor ->
-            session.run(mapOf("input" to tensor)).use { result ->
-                val value = (result.get("output").orElseThrow() as OnnxTensor).floatBuffer
-                value.rewind()
-                output.rewind()
-                output.put(value)
-                output.rewind()
-            }
+        session.run(inputMap).use { result ->
+            val value = (result.get("output").orElseThrow() as OnnxTensor).floatBuffer
+            value.rewind()
+            output.rewind()
+            output.put(value)
+            output.rewind()
         }
     }
 
-    override fun close() = session.close()
+    override fun close() {
+        reusableInputTensor.close()
+        session.close()
+    }
 
     private fun allocate(count: Int): FloatBuffer =
         ByteBuffer.allocateDirect(count * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
