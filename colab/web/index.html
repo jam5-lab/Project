@@ -23,11 +23,11 @@ label{display:block;font-size:13px;color:#dce3f2;font-weight:650;margin-top:8px}
 <body><main>
 <header class="brand"><div class="logo">P</div><div><h1>PureVideo</h1><p>احتفظي بالصوت البشري، وأزيلي الموسيقى قدر الإمكان</p></div></header>
 <section class="card">
-<p class="intro">ارفعي ملفًا من جهازك أو الصقي رابطًا عامًا. سيُجهّز الفيديو، ثم يعالج الصوت ويعيد الملف الناتج للتنزيل.</p>
+<p class="intro">اختاري ملفًا من جهازك للمعالجة محليًا، أو الصقي رابط فيديو عامًا لتنزيله ثم معالجته على هذا اللابتوب.</p>
 <div class="tabs"><button id="tabUpload" class="active" onclick="switchTab('upload')">ملف من الجهاز</button><button id="tabUrl" onclick="switchTab('url')">رابط فيديو</button></div>
 <section id="upload" class="panel active">
 <label for="media">اختاري ملف فيديو أو صوت</label><input id="media" type="file" accept="video/*,audio/*">
-<p class="hint">يُرفع الملف إلى خادم جلسة الاختبار لمعالجته، ولا يُحذف الملف الأصلي من جهازك.</p>
+<p class="hint">تتم معالجة الملف محليًا على هذا اللابتوب؛ لا يُرسل ملفك إلى خادم خارجي ولا يُحذف الملف الأصلي.</p>
 <button id="uploadBtn" class="primary" onclick="uploadFile()">ابدئي عزل الموسيقى</button>
 </section>
 <section id="url" class="panel">
@@ -41,9 +41,9 @@ label{display:block;font-size:13px;color:#dce3f2;font-weight:650;margin-top:8px}
 <p class="hint">يعمل مع الروابط العامة التي يسمح مصدرها بالوصول والتنزيل. لا يتم تجاوز تسجيل الدخول أو DRM أو قيود الوصول.</p>
 </section>
 <div id="status" role="status" aria-live="polite">جاهز. اختاري ملفًا أو افحصي رابط فيديو.</div>
-<div class="notice">هذه نسخة اختبار عبر الإنترنت. يُرسل الملف إلى خادم المعالجة خلال الجلسة. قد تستغرق الملفات الطويلة وقتًا، وقد تتوقف الجلسة عند إغلاق Colab.</div>
+<div class="notice">المعالجة المحلية تعمل على هذا اللابتوب عبر 127.0.0.1. تبقى الملفات المحلية على الجهاز. معالجة الروابط تحتاج اتصالًا بالإنترنت لتنزيل المصدر، ثم تتم عملية العزل محليًا.</div>
 </section>
-<p class="footer">PureVideo Web Test · فصل الصوت آليًا ليس مثاليًا وقد يؤثر في بعض الأصوات البيئية.</p>
+<p class="footer">PureVideo Windows · فصل الصوت آليًا ليس مثاليًا وقد يؤثر في بعض الأصوات البيئية.</p>
 </main>
 <script>
 const $=id=>document.getElementById(id);
