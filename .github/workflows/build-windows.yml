@@ -1,15 +1,18 @@
-name: Build PureVideo Windows EXE
+name: Build PureVideo Windows Local Dependencies
 
 on:
   workflow_dispatch:
   push:
+    branches:
+      - "release/windows-local-deps"
     paths:
       - "colab/purevideo_colab.py"
       - "colab/web/**"
+      - "windows_launcher/**"
       - ".github/workflows/build-windows.yml"
 
 jobs:
-  build-exe:
+  build-windows-local:
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -20,52 +23,41 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Set up Deno for yt-dlp JavaScript challenges
-        uses: denoland/setup-deno@v2
-        with:
-          deno-version: v2.x
-
-      - name: Prepare bundled Windows tools
-        shell: pwsh
-        run: |
-          choco install ffmpeg -y --no-progress
-          New-Item -ItemType Directory -Path "win_src/tools" -Force | Out-Null
-          $ffmpeg = Get-ChildItem "C:\ProgramData\chocolatey\lib" -Filter "ffmpeg.exe" -Recurse |
-            Where-Object { $_.FullName -match "\\tools\\ffmpeg\\bin\\ffmpeg.exe$" } |
-            Select-Object -First 1
-          $ffprobe = Get-ChildItem "C:\ProgramData\chocolatey\lib" -Filter "ffprobe.exe" -Recurse |
-            Where-Object { $_.FullName -match "\\tools\\ffmpeg\\bin\\ffprobe.exe$" } |
-            Select-Object -First 1
-          if (-not $ffmpeg -or -not $ffprobe) { throw "FFmpeg/FFprobe binaries were not found." }
-          Copy-Item $ffmpeg.FullName "win_src/tools/ffmpeg.exe"
-          Copy-Item $ffprobe.FullName "win_src/tools/ffprobe.exe"
-          Copy-Item (Get-Command deno).Source "win_src/tools/deno.exe"
-          Invoke-WebRequest "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe" -OutFile "win_src/tools/yt-dlp.exe"
-
-      - name: Install Python dependencies
+      - name: Install test-only Python dependencies
         shell: pwsh
         run: |
           python -m pip install --upgrade pip
           python -m pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
-          python -m pip install numpy fastapi "uvicorn[standard]" python-multipart demucs yt-dlp pyinstaller
-          python -c "import numpy, fastapi, python_multipart, demucs, torch, torchaudio, yt_dlp; print('Dependencies OK; numpy', numpy.__version__, 'torch', torch.__version__)"
+          python -m pip install numpy fastapi "uvicorn[standard]" python-multipart demucs yt-dlp
+          python -c "import numpy, fastapi, uvicorn, multipart, demucs, torch, torchaudio; print('Runtime dependencies verified')"
 
-      - name: Prepare source and build portable app
+      - name: Install FFmpeg for CI tests only
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Path "win_src" -Force | Out-Null
-          Copy-Item "colab/purevideo_colab.py" "win_src/purevideo_colab.py" -Force
-          Copy-Item "colab/web" "win_src/web" -Recurse -Force
-          Set-Location "win_src"
-          pyinstaller --noconfirm --clean --onedir --console --name PureVideoSmoke --add-data "web;web" --add-binary "tools/ffmpeg.exe;." --add-binary "tools/ffprobe.exe;." --add-binary "tools/yt-dlp.exe;." --add-binary "tools/deno.exe;." --collect-all fastapi --collect-all starlette --collect-all multipart --collect-all python_multipart --collect-all uvicorn --collect-all demucs --collect-all dora --collect-all julius --collect-all openunmix --collect-all torch --collect-all torchaudio --collect-all yt_dlp purevideo_colab.py
-          if (-not (Test-Path "dist/PureVideoSmoke/PureVideoSmoke.exe")) { throw "PureVideo.exe was not created." }
+          choco install ffmpeg -y --no-progress
+          $ffmpegBin = "C:\ProgramData\chocolatey\bin"
+          if (-not (Test-Path "$ffmpegBin\ffmpeg.exe")) { throw "FFmpeg missing in CI." }
+          if (-not (Test-Path "$ffmpegBin\ffprobe.exe")) { throw "FFprobe missing in CI." }
+          Add-Content $env:GITHUB_PATH $ffmpegBin
 
-      - name: Smoke test bundled EXE
+      - name: Build lightweight PureVideo.exe launcher
         shell: pwsh
         run: |
-          $exe = (Resolve-Path "win_src/dist/PureVideoSmoke/PureVideoSmoke.exe").Path
-          $stdout = Join-Path $env:RUNNER_TEMP "purevideo-smoke-out.log"
-          $stderr = Join-Path $env:RUNNER_TEMP "purevideo-smoke-err.log"
+          $compiler = "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          if (-not (Test-Path $compiler)) { throw ".NET Framework C# compiler not found." }
+          New-Item -ItemType Directory -Force -Path "dist\PureVideo" | Out-Null
+          & $compiler /nologo /target:exe /out:dist\PureVideo\PureVideo.exe windows_launcher\PureVideoLauncher.cs
+          if ($LASTEXITCODE -ne 0) { throw "Launcher compilation failed." }
+          Copy-Item "colab" "dist\PureVideo\colab" -Recurse
+          Copy-Item "WINDOWS_LOCAL_SETUP.md" "dist\PureVideo\README.txt"
+
+      - name: Smoke test lightweight launcher
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path "dist\PureVideo\PureVideo.exe").Path
+          $stdout = Join-Path $env:RUNNER_TEMP "purevideo-local-out.log"
+          $stderr = Join-Path $env:RUNNER_TEMP "purevideo-local-err.log"
+          $env:PUREVIDEO_PYTHON = (Get-Command python).Source
           $process = Start-Process -FilePath $exe -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
           try {
             $ready = $false
@@ -73,27 +65,29 @@ jobs:
               Start-Sleep -Seconds 2
               try {
                 $status = Invoke-RestMethod "http://127.0.0.1:8000/api/status" -TimeoutSec 3
-                if ($status.ok -eq $true) { $ready = $true; break }
+                if ($status.ok -eq $true -and $status.engine -eq "Demucs htdemucs") { $ready = $true; break }
               } catch {}
-              if ($process.HasExited) { Get-Content $stdout, $stderr -ErrorAction SilentlyContinue; throw "PureVideo.exe exited during startup (exit $($process.ExitCode))." }
+              if ($process.HasExited) { Get-Content $stdout, $stderr -ErrorAction SilentlyContinue; throw "PureVideo launcher exited ($($process.ExitCode))." }
             }
-            if (-not $ready) { Get-Content $stdout, $stderr -ErrorAction SilentlyContinue; throw "PureVideo.exe did not expose /api/status." }
-            Write-Host "PureVideo EXE startup smoke test passed."
+            if (-not $ready) { Get-Content $stdout, $stderr -ErrorAction SilentlyContinue; throw "Local launcher did not expose the expected API." }
+            Write-Host "Local launcher startup test passed."
           } finally {
             if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force }
           }
 
-      - name: Build windowed release after console smoke test
+      - name: Verify package excludes heavy runtime dependencies
         shell: pwsh
         run: |
-          Set-Location "win_src"
-          pyinstaller --noconfirm --clean --onedir --noconsole --name PureVideo --add-data "web;web" --add-binary "tools/ffmpeg.exe;." --add-binary "tools/ffprobe.exe;." --add-binary "tools/yt-dlp.exe;." --add-binary "tools/deno.exe;." --collect-all fastapi --collect-all starlette --collect-all multipart --collect-all python_multipart --collect-all uvicorn --collect-all demucs --collect-all dora --collect-all julius --collect-all openunmix --collect-all torch --collect-all torchaudio --collect-all yt_dlp --hidden-import numpy purevideo_colab.py
-          if (-not (Test-Path "dist/PureVideo/PureVideo.exe")) { throw "Final PureVideo.exe was not created." }
+          $files = Get-ChildItem "dist\PureVideo" -Recurse -File
+          $names = $files.Name
+          if ($names -contains "ffmpeg.exe" -or $names -contains "ffprobe.exe" -or $names -contains "torch.dll") {
+            throw "Package unexpectedly contains bundled FFmpeg/PyTorch runtime files."
+          }
+          Compress-Archive -Path "dist\PureVideo\*" -DestinationPath "dist\PureVideo-Windows-Local.zip" -CompressionLevel Optimal
 
-      - name: Upload PureVideo Windows package
+      - name: Upload lightweight Windows package
         uses: actions/upload-artifact@v4
         with:
-          name: PureVideo-Windows-EXE
-          path: win_src/dist/PureVideo/
-
-# Release packaging trigger: build the tested Windows EXE package when this workflow changes.
+          name: PureVideo-Windows-Local
+          path: dist/PureVideo-Windows-Local.zip
+          if-no-files-found: error
