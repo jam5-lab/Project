@@ -34,7 +34,7 @@ object MdxEngine {
     private const val DIM_T = 256
     private const val HOP = 1024
     private const val COMPENSATE = 1.035f
-    private const val OVERLAP = 0.15
+    private const val OVERLAP = 0.05
 
     /**
      * Holds one ONNX Runtime session for an entire multi-part job. Reusing it avoids
