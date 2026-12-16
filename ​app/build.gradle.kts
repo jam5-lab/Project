@@ -16,8 +16,9 @@ android {
         applicationId = "com.purevideo.offline"
         minSdk = 29
         targetSdk = 35
-        versionCode = (project.findProperty("VERSION_CODE") as String?)?.toInt() ?: 5
-        versionName = "2.3"
+        // CI supplies a monotonically increasing code for every build.
+        versionCode = (project.findProperty("VERSION_CODE") as String?)?.toInt() ?: 1220
+        versionName = "2.4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
