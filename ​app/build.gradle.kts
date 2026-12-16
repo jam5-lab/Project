@@ -18,7 +18,8 @@ android {
         targetSdk = 35
         // CI supplies a monotonically increasing code for every build.
         versionCode = (project.findProperty("VERSION_CODE") as String?)?.toInt() ?: 1220
-        versionName = "2.4"
+        // PureVideo 3.0: selected as the official release line from successful build #244.
+        versionName = "3.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
