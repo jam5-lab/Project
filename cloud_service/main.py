@@ -151,14 +151,32 @@ async def admob_ssv(request: Request):
         if not nonce or not transaction_id:
             raise ValueError("Missing session nonce or transaction ID.")
 
-        # Transaction IDs are globally unique; Firestore create prevents replay.
-        transaction_ref = db.collection("admob_transactions").document(transaction_id)
+        # Resolve the nonce, then atomically record the transaction and unlock
+        # the matching one-time session. Duplicate Google retries are idempotent.
         matches = db.collection("cloud_sessions").where("nonce", "==", nonce).limit(1).stream()
         session = next(matches, None)
         if session is None:
             raise ValueError("Unknown or expired cloud session.")
-        transaction_ref.create({"session_id": session.id, "verified_at": time.time()})
-        session.reference.update({"rewarded": True, "transaction_id": transaction_id})
+        session_ref = session.reference
+        transaction_ref = db.collection("admob_transactions").document(transaction_id)
+        transaction = db.transaction()
+
+        @firestore.transactional
+        def grant_reward(txn):
+            current = session_ref.get(transaction=txn)
+            existing = transaction_ref.get(transaction=txn)
+            if existing.exists:
+                return False
+            data = current.to_dict() or {}
+            if time.time() - float(data.get("created_at", 0)) > SESSION_TTL_SECONDS:
+                raise ValueError("Expired cloud session.")
+            if data.get("nonce") != nonce:
+                raise ValueError("Session nonce mismatch.")
+            txn.create(transaction_ref, {"session_id": session.id, "verified_at": time.time()})
+            txn.update(session_ref, {"rewarded": True, "transaction_id": transaction_id})
+            return True
+
+        grant_reward(transaction)
         return {"ok": True}
     except Exception as exc:
         # Invalid callbacks must not create an entitlement.
