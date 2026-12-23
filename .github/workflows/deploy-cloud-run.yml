@@ -1,0 +1,59 @@
+name: Deploy PureVideo Cloud API
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_DEPLOY_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Validate deployment configuration
+        env:
+          PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+          REGION: ${{ secrets.GCP_REGION }}
+          RUNTIME_SA: ${{ secrets.GCP_CLOUD_RUN_RUNTIME_SERVICE_ACCOUNT }}
+        run: |
+          set -euo pipefail
+          test -n "$PROJECT_ID"
+          test -n "$REGION"
+          test -n "$RUNTIME_SA"
+          gcloud config set project "$PROJECT_ID"
+      - name: Deploy API to Cloud Run
+        env:
+          PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+          REGION: ${{ secrets.GCP_REGION }}
+          RUNTIME_SA: ${{ secrets.GCP_CLOUD_RUN_RUNTIME_SERVICE_ACCOUNT }}
+        run: |
+          set -euo pipefail
+          gcloud run deploy purevideo-cloud \
+            --source cloud_service \
+            --project "$PROJECT_ID" \
+            --region "$REGION" \
+            --platform managed \
+            --service-account "$RUNTIME_SA" \
+            --allow-unauthenticated \
+            --cpu 4 \
+            --memory 8Gi \
+            --timeout 3600 \
+            --concurrency 1 \
+            --max 1 \
+            --min 0 \
+            --set-env-vars PUREVIDEO_MAX_UPLOAD_MB=300
+          SERVICE_URL="$(gcloud run services describe purevideo-cloud --project "$PROJECT_ID" --region "$REGION" --format='value(status.url)')"
+          test -n "$SERVICE_URL"
+          echo "## PureVideo Cloud API deployed" >> "$GITHUB_STEP_SUMMARY"
+          echo "- API origin: $SERVICE_URL" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Health check: $SERVICE_URL/health" >> "$GITHUB_STEP_SUMMARY"
+          echo "- AdMob SSV callback: $SERVICE_URL/api/admob/ssv" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Set Android Gradle property CLOUD_API_BASE_URL=$SERVICE_URL before building the APK." >> "$GITHUB_STEP_SUMMARY"
