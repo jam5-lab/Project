@@ -358,16 +358,15 @@ jobs:
               b"com/yausername/youtubedl_android/mapper/VideoFormat",
           )
           required_native = (
+              "lib/arm64-v8a/libpython.so",
+              "lib/arm64-v8a/libpython.zip.so",
+              "lib/arm64-v8a/libffmpeg.so",
+              "lib/arm64-v8a/libqjs.so",
               "lib/armeabi-v7a/libpython.so",
               "lib/armeabi-v7a/libpython.zip.so",
               "lib/armeabi-v7a/libffmpeg.so",
               "lib/armeabi-v7a/libqjs.so",
-              "lib/armeabi-v7a/libpython.so",
-              "lib/armeabi-v7a/libpython.zip.so",
-              "lib/armeabi-v7a/libffmpeg.so",
-              "lib/armeabi-v7a/libqjs.so",
-          )
-          required_native = (
+          )          required_native = (
               "lib/arm64-v8a/libpython.so",
               "lib/arm64-v8a/libpython.zip.so",
               "lib/arm64-v8a/libffmpeg.so",
