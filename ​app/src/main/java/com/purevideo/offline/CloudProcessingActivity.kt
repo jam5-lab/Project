@@ -35,7 +35,7 @@ class CloudProcessingActivity : AppCompatActivity() {
     private val picker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             selectedUri = uri
-            contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            runCatching { contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             selectedName = queryDisplayName(uri)
             findViewById<TextView>(R.id.cloudSelectedFile).text = selectedName
             status.text = "تم اختيار الملف. لن يُرفع إلا بعد الموافقة وتأكيد مكافأة الإعلان."
@@ -142,11 +142,11 @@ class CloudProcessingActivity : AppCompatActivity() {
         worker.execute {
             try {
                 var verified = false
-                repeat(60) {
+                for (attempt in 0 until 60) {
                     val state = getJson("/api/cloud/session/$sessionId")
                     if (state.optBoolean("rewarded")) {
                         verified = true
-                        return@repeat
+                        break
                     }
                     Thread.sleep(2_000)
                 }
@@ -223,7 +223,8 @@ class CloudProcessingActivity : AppCompatActivity() {
             }
             val contentType = connection.contentType.orEmpty()
             val extension = if (contentType.contains("video")) ".mp4" else ".mp3"
-            val outputFile = File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "PureVideo_Cloud_${System.currentTimeMillis()}$extension")
+            val outputDirectory = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir
+            val outputFile = File(outputDirectory, "PureVideo_Cloud_${System.currentTimeMillis()}$extension")
             BufferedInputStream(connection.inputStream).use { input ->
                 outputFile.outputStream().buffered().use { output -> input.copyTo(output) }
             }
