@@ -3,6 +3,8 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+val cloudApiBaseUrl = providers.gradleProperty("CLOUD_API_BASE_URL").orElse("").get()
+
 android {
     namespace = "com.purevideo.offline"
     compileSdk = 35
@@ -15,7 +17,7 @@ android {
     defaultConfig {
         // Cloud endpoint is injected at build time after Cloud Run deployment.
         buildConfigField("String", "CLOUD_API_BASE_URL", "\"${cloudApiBaseUrl}\"")
-        buildConfigField("String", "CLOUD_API_BASE_URL", "\"\u0024{cloudApiBaseUrl.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
+        // Cloud endpoint is injected at build time after Cloud Run deployment.
         // AdMob identifiers are public application configuration, not secrets.
         buildConfigField("String", "ADMOB_APP_ID", "\"ca-app-pub-5788795477427268~5648279312\"")
         buildConfigField("String", "ADMOB_REWARDED_AD_UNIT_ID", "\"ca-app-pub-5788795477427268/6159928558\"")
