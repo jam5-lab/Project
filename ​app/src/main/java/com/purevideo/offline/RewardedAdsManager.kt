@@ -107,9 +107,10 @@ object RewardedAdsManager {
             return
         }
         rewardedAd = null
+        var rewardEarned = false
         ad.adEventCallback = object : RewardedAdEventCallback {
             override fun onAdDismissedFullScreenContent() {
-                // No reward is granted on dismissal. The caller waits for server SSV.
+                if (!rewardEarned) onUnavailable("تم إغلاق الإعلان قبل إكماله. لم يتم رفع الملف.")
             }
 
             override fun onAdFailedToShowFullScreenContent(error: FullScreenContentError) {
@@ -121,6 +122,7 @@ object RewardedAdsManager {
             override fun onUserEarnedReward(
                 rewardItem: com.google.android.libraries.ads.mobile.sdk.rewarded.RewardItem
             ) {
+                rewardEarned = true
                 onReward(rewardItem.amount, rewardItem.type)
             }
         })
