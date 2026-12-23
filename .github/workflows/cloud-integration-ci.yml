@@ -1,0 +1,71 @@
+name: PureVideo Cloud Integration CI
+
+on:
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'cloud_service/**'
+      - '​app/**'
+      - '.github/workflows/cloud-integration-ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backend-static-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Compile backend source
+        run: python -m py_compile cloud_service/main.py
+      - name: Check required security gates
+        run: |
+          grep -q 'verify_ssv' cloud_service/main.py
+          grep -q 'transaction_id' cloud_service/main.py
+          grep -q 'consume_rewarded_session' cloud_service/main.py
+          grep -q 'REWARDED_AD_UNIT' cloud_service/main.py
+
+  android-debug-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Normalize legacy zero-width project paths
+        run: |
+          python - <<'PY'
+          import os, shutil
+          hidden = "\u200bapp"
+          if os.path.isdir(hidden):
+              for root, dirs, files in os.walk(hidden):
+                  relative = os.path.relpath(root, hidden)
+                  destination = os.path.join("app", relative)
+                  os.makedirs(destination, exist_ok=True)
+                  for filename in files:
+                      source = os.path.join(root, filename)
+                      target = os.path.join(destination, filename)
+                      if os.path.exists(target):
+                          raise RuntimeError(f"File collision: {target}")
+                      shutil.move(source, target)
+              shutil.rmtree(hidden)
+          for name in os.listdir("."):
+              if name.startswith("\u200b") and name != hidden:
+                  target = name.replace("\u200b", "")
+                  if not os.path.exists(target):
+                      os.rename(name, target)
+          PY
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools platforms;android-35 build-tools;35.0.0
+      - name: Install Gradle
+        run: |
+          wget -q https://services.gradle.org/distributions/gradle-8.7-bin.zip
+          unzip -q gradle-8.7-bin.zip
+      - name: Build debug APK
+        run: ./gradle-8.7/bin/gradle :app:assembleDebug --no-daemon --max-workers=2
