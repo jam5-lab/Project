@@ -71,7 +71,14 @@ jobs:
               Start-Sleep -Seconds 2
               try {
                 $status = Invoke-RestMethod "http://127.0.0.1:8000/api/status" -TimeoutSec 3
-                if ($status.ok -eq $true) { $ready = $true; break }
+                if ($status.ok -eq $true) {
+                  $page = Invoke-WebRequest "http://127.0.0.1:8000/" -UseBasicParsing -TimeoutSec 10
+                  if ($page.StatusCode -ne 200 -or $page.Content -notmatch "PureVideo") {
+                    throw "Desktop UI did not return a valid PureVideo page."
+                  }
+                  $ready = $true
+                  break
+                }
               } catch {}
               if ($process.HasExited) { throw "PureVideo.exe exited during startup." }
             }
@@ -87,10 +94,6 @@ jobs:
           $root = (Resolve-Path "win_src/dist/PureVideo").Path
           foreach ($file in @("PureVideo.exe", "_internal")) {
             if (-not (Test-Path (Join-Path $root $file))) { throw "Missing packaged component: $file" }
-          }
-          $page = Invoke-WebRequest "http://127.0.0.1:8000/" -UseBasicParsing -TimeoutSec 10
-          if ($page.StatusCode -ne 200 -or $page.Content -notmatch "PureVideo") {
-            throw "Desktop UI did not return a valid PureVideo page."
           }
           Write-Host "Desktop UI and packaged runtime verified."
 
