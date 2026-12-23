@@ -204,7 +204,7 @@ class CloudProcessingActivity : AppCompatActivity() {
                     output.write(value.toByteArray(Charsets.UTF_8))
                 }
                 writeText("--$boundary\r\nContent-Disposition: form-data; name=\"session_id\"\r\n\r\n$sessionId\r\n")
-                writeText("--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"$filename\"\r\nContent-Type: application/octet-stream\r\n\r\n")
+                writeText("--$boundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"$safeFilename\"\r\nContent-Type: application/octet-stream\r\n\r\n")
                 contentResolver.openInputStream(uri)?.use { input ->
                     val buffer = ByteArray(1024 * 1024)
                     while (true) {
