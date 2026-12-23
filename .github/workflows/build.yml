@@ -358,6 +358,16 @@ jobs:
               b"com/yausername/youtubedl_android/mapper/VideoFormat",
           )
           required_native = (
+              "lib/armeabi-v7a/libpython.so",
+              "lib/armeabi-v7a/libpython.zip.so",
+              "lib/armeabi-v7a/libffmpeg.so",
+              "lib/armeabi-v7a/libqjs.so",
+              "lib/armeabi-v7a/libpython.so",
+              "lib/armeabi-v7a/libpython.zip.so",
+              "lib/armeabi-v7a/libffmpeg.so",
+              "lib/armeabi-v7a/libqjs.so",
+          )
+          required_native = (
               "lib/arm64-v8a/libpython.so",
               "lib/arm64-v8a/libpython.zip.so",
               "lib/arm64-v8a/libffmpeg.so",
@@ -380,7 +390,7 @@ jobs:
                       raise SystemExit("Missing yt-dlp native runtime: " + item)
               if b"dev/ffmpegkit_maintained/ytdlp" in dex:
                   raise SystemExit("Obsolete JitPack compatibility classes remain in APK")
-          print("Verified unified yt-dlp Android classes and arm64 native runtime.")
+          print("Verified unified yt-dlp Android classes and ARMv7 + ARM64 native runtimes.")
           PY
 
       - name: Upload APK
