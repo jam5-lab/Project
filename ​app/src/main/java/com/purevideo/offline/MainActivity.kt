@@ -126,6 +126,9 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        findViewById<Button>(R.id.cloudProcessingBtn).setOnClickListener {
+            startActivity(Intent(this, CloudProcessingActivity::class.java))
+        }
 
         statusText = findViewById(R.id.statusText)
         val selectButton = findViewById<Button>(R.id.selectFileBtn)
