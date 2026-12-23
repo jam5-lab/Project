@@ -12,34 +12,27 @@ import com.google.android.libraries.ads.mobile.sdk.initialization.Initialization
 import com.google.android.libraries.ads.mobile.sdk.rewarded.OnUserEarnedRewardListener
 import com.google.android.libraries.ads.mobile.sdk.rewarded.RewardedAd
 import com.google.android.libraries.ads.mobile.sdk.rewarded.RewardedAdEventCallback
+import com.google.android.libraries.ads.mobile.sdk.rewarded.ServerSideVerificationOptions
 import java.util.concurrent.atomic.AtomicBoolean
 
-/**
- * Loads and presents the optional cloud-processing reward ad.
- *
- * Call loadAfterConsent() only after the user has explicitly chosen cloud
- * processing and consented to upload. Debug builds always use Google's test
- * rewarded unit. A reward callback is not, by itself, authorization to upload:
- * the caller must still check consent and the cloud backend must validate its
- * own job authorization.
- */
+/** Rewarded-ad helper. It never uploads files or grants cloud access by itself. */
 object RewardedAdsManager {
     private const val TAG = "PureVideoRewardedAds"
-
     private val initializationStarted = AtomicBoolean(false)
     @Volatile private var initialized = false
     @Volatile private var rewardedAd: RewardedAd? = null
 
     /**
-     * Initializes GMA Next-Gen and loads one rewarded ad after explicit consent.
-     * SDK initialization runs on a background thread as required by Google.
+     * Call only after explicit cloud-processing and file-upload consent.
+     * The backend-generated nonce is attached to Google's signed SSV callback.
      */
     fun loadAfterConsent(
         context: Context,
+        ssvCustomData: String,
         onLoaded: () -> Unit,
         onFailed: (String) -> Unit
     ) {
-        val appContext = context.applicationContext
+        require(ssvCustomData.isNotBlank())
         val adUnitId = if (BuildConfig.DEBUG) {
             BuildConfig.ADMOB_TEST_REWARDED_AD_UNIT_ID
         } else {
@@ -51,6 +44,9 @@ object RewardedAdsManager {
                 AdRequest.Builder(adUnitId).build(),
                 object : AdLoadCallback<RewardedAd> {
                     override fun onAdLoaded(ad: RewardedAd) {
+                        ad.setServerSideVerificationOptions(
+                            ServerSideVerificationOptions("", ssvCustomData)
+                        )
                         rewardedAd = ad
                         onLoaded()
                     }
@@ -69,12 +65,11 @@ object RewardedAdsManager {
             return
         }
 
-        // Avoid starting multiple SDK initialization calls concurrently.
         if (initializationStarted.compareAndSet(false, true)) {
             Thread {
                 try {
                     MobileAds.initialize(
-                        appContext,
+                        context.applicationContext,
                         InitializationConfig.Builder(BuildConfig.ADMOB_APP_ID).build()
                     ) {
                         initialized = true
@@ -87,7 +82,6 @@ object RewardedAdsManager {
                 }
             }.start()
         } else {
-            // Initialization is already in progress; retry once it completes.
             Thread {
                 repeat(30) {
                     if (initialized) {
@@ -101,10 +95,7 @@ object RewardedAdsManager {
         }
     }
 
-    /**
-     * Shows the loaded ad. onReward is called only from Google's earned-reward
-     * callback; closing or skipping the ad never grants the reward.
-     */
+    /** The reward callback fires only after the SDK reports that the reward was earned. */
     fun show(
         activity: Activity,
         onReward: (amount: Int, rewardType: String) -> Unit,
@@ -112,14 +103,13 @@ object RewardedAdsManager {
     ) {
         val ad = rewardedAd
         if (ad == null) {
-            onUnavailable("إعلان المكافأة غير جاهز. أعيدي المحاولة لاحقًا.")
+            onUnavailable("إعلان المكافأة غير جاهز. أعيدي المحاولة.")
             return
         }
-
         rewardedAd = null
         ad.adEventCallback = object : RewardedAdEventCallback {
             override fun onAdDismissedFullScreenContent() {
-                // A dismissed ad is not necessarily a rewarded ad.
+                // No reward is granted on dismissal. The caller waits for server SSV.
             }
 
             override fun onAdFailedToShowFullScreenContent(error: FullScreenContentError) {
@@ -127,14 +117,12 @@ object RewardedAdsManager {
                 onUnavailable(error.message)
             }
         }
-
-        ad.show(
-            activity,
-            object : OnUserEarnedRewardListener {
-                override fun onUserEarnedReward(rewardItem: com.google.android.libraries.ads.mobile.sdk.rewarded.RewardItem) {
-                    onReward(rewardItem.amount, rewardItem.type)
-                }
+        ad.show(activity, object : OnUserEarnedRewardListener {
+            override fun onUserEarnedReward(
+                rewardItem: com.google.android.libraries.ads.mobile.sdk.rewarded.RewardItem
+            ) {
+                onReward(rewardItem.amount, rewardItem.type)
             }
-        )
+        })
     }
 }
