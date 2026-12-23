@@ -86,6 +86,11 @@ jobs:
           wget -q https://services.gradle.org/distributions/gradle-8.7-bin.zip
           unzip -q gradle-8.7-bin.zip
 
+      - name: Configure Gradle dependency cache
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+
       - name: Prepare persistent release signing key
         env:
           PV_KEYSTORE_BASE64: ${{ secrets.PV_KEYSTORE_BASE64 }}
@@ -107,9 +112,20 @@ jobs:
           echo "PV_KEY_PASSWORD=$PV_KEY_PASSWORD" >> "$GITHUB_ENV"
           echo "Persistent signing key prepared."
 
-      - name: Build Signed Release APK
+      - name: Build Signed Release APK (retry transient repository throttling)
+        shell: bash
         run: |
-          ./gradle-8.7/bin/gradle :app:assembleRelease --no-daemon -PVERSION_CODE=$((1000 + GITHUB_RUN_NUMBER))
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if ./gradle-8.7/bin/gradle :app:assembleRelease --no-daemon --max-workers=2 -PVERSION_CODE=$((1000 + GITHUB_RUN_NUMBER)); then
+              exit 0
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              echo "Gradle build failed after 3 attempts." >&2
+              exit 1
+            fi
+            sleep $((attempt * 30))
+          done
 
       - name: Verify APK signatures and archive integrity
         run: |
