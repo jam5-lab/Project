@@ -2,7 +2,7 @@ name: Test PureVideo Web Prototype
 
 on:
   push:
-    branches: [ main ]
+    branches: [ main, "feature/cloud-model-quality-benchmark" ]
     paths:
       - "colab/**"
       - ".github/workflows/web-test.yml"
@@ -23,8 +23,10 @@ jobs:
       - name: Install API test dependencies
         run: python -m pip install --upgrade fastapi uvicorn python-multipart httpx
 
-      - name: Check Python syntax
-        run: python -m py_compile colab/purevideo_colab.py
+      - name: Check Python syntax and benchmark CLI
+        run: |
+          python -m py_compile colab/purevideo_colab.py colab/benchmark_models.py
+          python colab/benchmark_models.py --help
 
       - name: Test web page and API basics
         run: |
