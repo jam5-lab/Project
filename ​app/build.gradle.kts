@@ -13,6 +13,9 @@ android {
     }
 
     defaultConfig {
+        // Cloud endpoint is injected at build time after Cloud Run deployment.
+        val cloudApiBaseUrl = (project.findProperty("CLOUD_API_BASE_URL") as String?) ?: ""
+        buildConfigField("String", "CLOUD_API_BASE_URL", "\"\u0024{cloudApiBaseUrl.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
         // AdMob identifiers are public application configuration, not secrets.
         buildConfigField("String", "ADMOB_APP_ID", "\"ca-app-pub-5788795477427268~5648279312\"")
         buildConfigField("String", "ADMOB_REWARDED_AD_UNIT_ID", "\"ca-app-pub-5788795477427268/6159928558\"")
