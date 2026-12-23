@@ -17,43 +17,35 @@ import sys
 import time
 from pathlib import Path
 
-
 UVR_MODEL = "UVR_MDXNET_3_9662.onnx"
 DEMUCS_MODEL = "htdemucs"
 
 
 def run_command(label: str, command: list[str], env: dict[str, str]) -> dict:
     started = time.perf_counter()
-    result = subprocess.run(
-        command,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        env=env,
-        check=False,
-    )
+    result = subprocess.run(command, stdout=subprocess.PIPE,
+                            stderr=subprocess.STDOUT, text=True,
+                            env=env, check=False)
     elapsed = time.perf_counter() - started
     if result.returncode:
-        tail = (result.stdout or "")[-5000:]
-        raise RuntimeError(f"{label} failed (exit {result.returncode}).\n{tail}")
-    return {
-        "label": label,
-        "seconds": round(elapsed, 3),
-        "command": command,
-        "log_tail": (result.stdout or "")[-1500:],
-    }
+        raise RuntimeError(
+            f"{label} failed (exit {result.returncode}).\n"
+            f"{(result.stdout or '')[-5000:]}"
+        )
+    return {"label": label, "seconds": round(elapsed, 3),
+            "command": command, "log_tail": (result.stdout or "")[-1500:]}
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--input", required=True, type=Path, help="One local audio/video file")
-    parser.add_argument("--output-dir", type=Path, default=Path("purevideo-ab-results"))
-    parser.add_argument("--threads", type=int, default=max(1, os.cpu_count() or 2))
-    parser.add_argument(
-        "--uvr-model",
-        default=UVR_MODEL,
-        help="audio-separator model filename; defaults to the PureVideo MDX model",
-    )
+    parser.add_argument("--input", required=True, type=Path,
+                        help="One local audio/video file")
+    parser.add_argument("--output-dir", type=Path,
+                        default=Path("purevideo-ab-results"))
+    parser.add_argument("--threads", type=int,
+                        default=max(1, os.cpu_count() or 2))
+    parser.add_argument("--uvr-model", default=UVR_MODEL,
+                        help="audio-separator model filename")
     args = parser.parse_args()
 
     source = args.input.expanduser().resolve()
@@ -62,13 +54,17 @@ def main() -> int:
     if args.threads < 1:
         parser.error("--threads must be at least 1")
 
+    audio_separator = shutil.which("audio-separator")
+    if not audio_separator:
+        parser.error("Install audio-separator; its audio-separator command was not found.")
+
     output = args.output_dir.expanduser().resolve()
     uvr_dir = output / "uvr_mdxnet_3_9662"
     demucs_dir = output / "demucs_htdemucs"
     uvr_dir.mkdir(parents=True, exist_ok=True)
     demucs_dir.mkdir(parents=True, exist_ok=True)
 
-    # Force CPU execution and keep thread counts equal for a fair baseline.
+    # Keep both candidates on CPU with the same thread budget.
     env = os.environ.copy()
     env.update({
         "CUDA_VISIBLE_DEVICES": "",
@@ -77,21 +73,14 @@ def main() -> int:
         "OPENBLAS_NUM_THREADS": str(args.threads),
     })
 
-    results = []
-    results.append(run_command(
-        "UVR_MDXNET_3_9662",
-        [
-            sys.executable, "-m", "audio_separator",
-            str(source),
+    results = [
+        run_command("UVR_MDXNET_3_9662", [
+            audio_separator, str(source),
             "--model_filename", args.uvr_model,
             "--output_dir", str(uvr_dir),
             "--output_format", "WAV",
-        ],
-        env,
-    ))
-    results.append(run_command(
-        "Demucs htdemucs",
-        [
+        ], env),
+        run_command("Demucs htdemucs", [
             sys.executable, "-m", "demucs",
             "--device", "cpu",
             "--jobs", str(args.threads),
@@ -99,11 +88,9 @@ def main() -> int:
             "--name", DEMUCS_MODEL,
             "--out", str(demucs_dir),
             str(source),
-        ],
-        env,
-    ))
+        ], env),
+    ]
 
-    # Capture concrete output files, not only process exit codes.
     uvr_files = sorted(str(p) for p in uvr_dir.rglob("*.wav"))
     demucs_files = sorted(str(p) for p in demucs_dir.rglob("vocals.wav"))
     if not uvr_files:
@@ -129,7 +116,7 @@ def main() -> int:
         "decision": None,
         "decision_note": (
             "No automatic quality winner is selected. Listen to both outputs "
-            "using the same source and assess speech clarity, music leakage, "
+            "against the same source and assess speech clarity, music leakage, "
             "ambience, and sound-effect preservation."
         ),
     }
