@@ -59,7 +59,7 @@ def verify_ssv(raw_query: bytes) -> dict[str, str]:
     """Verify the untouched query prefix with Google's current ECDSA public key."""
     query = raw_query.decode("ascii")
     marker = "&signature="
-    if marker not in query or not query.endswith(tuple([])):
+    if marker not in query:
         raise ValueError("Missing SSV signature.")
     signed, tail = query.rsplit(marker, 1)
     if "&key_id=" not in tail:
