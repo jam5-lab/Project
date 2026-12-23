@@ -13,6 +13,10 @@ android {
     }
 
     defaultConfig {
+        // AdMob identifiers are public application configuration, not secrets.
+        buildConfigField("String", "ADMOB_APP_ID", "\"ca-app-pub-5788795477427268~5648279312\"")
+        buildConfigField("String", "ADMOB_REWARDED_AD_UNIT_ID", "\"ca-app-pub-5788795477427268/6159928558\"")
+        buildConfigField("String", "ADMOB_TEST_REWARDED_AD_UNIT_ID", "\"/21775744923/example/rewarded\"")
         applicationId = "com.purevideo.offline"
         minSdk = 29
         targetSdk = 35
