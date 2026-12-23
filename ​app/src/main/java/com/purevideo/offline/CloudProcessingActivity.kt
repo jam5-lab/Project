@@ -153,9 +153,9 @@ class CloudProcessingActivity : AppCompatActivity() {
                 if (!verified) throw IllegalStateException("لم يصل تأكيد المكافأة من Google خلال المهلة.")
                 runOnUiThread { status.text = "تم تأكيد المكافأة. جارٍ رفع الملف ومعالجته..." }
                 val uri = selectedUri ?: throw IllegalStateException("لم يعد الملف المحدد متاحًا.")
-                val result = uploadAndDownload(sessionId, uri, selectedName)
+                val resultUri = uploadAndDownload(sessionId, uri, selectedName)
                 runOnUiThread {
-                    status.text = "اكتملت المعالجة السحابية. حُفظ الناتج في: ${result.absolutePath}"
+                    status.text = "اكتملت المعالجة السحابية. حُفظ الناتج في مجلد التنزيلات: $resultUri"
                     Toast.makeText(this, "اكتملت المعالجة السحابية", Toast.LENGTH_LONG).show()
                     startButton.isEnabled = true
                 }
@@ -188,8 +188,9 @@ class CloudProcessingActivity : AppCompatActivity() {
         }
     }
 
-    private fun uploadAndDownload(sessionId: String, uri: Uri, filename: String): File {
+    private fun uploadAndDownload(sessionId: String, uri: Uri, filename: String): Uri {
         val boundary = "PureVideo-${UUID.randomUUID()}"
+        val safeFilename = filename.replace(Regex("[\\r\\n\\\"]"), "_").take(100).ifBlank { "media" }
         val connection = URL(apiUrl("/api/cloud/process")).openConnection() as HttpURLConnection
         connection.requestMethod = "POST"
         connection.doOutput = true
@@ -222,14 +223,29 @@ class CloudProcessingActivity : AppCompatActivity() {
                 throw IllegalStateException("HTTP $code: $message")
             }
             val contentType = connection.contentType.orEmpty()
-            val extension = if (contentType.contains("video")) ".mp4" else ".mp3"
-            val outputDirectory = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: filesDir
-            val outputFile = File(outputDirectory, "PureVideo_Cloud_${System.currentTimeMillis()}$extension")
-            BufferedInputStream(connection.inputStream).use { input ->
-                outputFile.outputStream().buffered().use { output -> input.copyTo(output) }
+            val isVideo = contentType.contains("video")
+            val extension = if (isVideo) ".mp4" else ".mp3"
+            val mimeType = if (isVideo) "video/mp4" else "audio/mpeg"
+            val values = ContentValues().apply {
+                put(MediaStore.MediaColumns.DISPLAY_NAME, "PureVideo_Cloud_${System.currentTimeMillis()}$extension")
+                put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+                put(MediaStore.MediaColumns.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/PureVideo")
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
             }
-            if (!outputFile.exists() || outputFile.length() == 0L) throw IllegalStateException("الملف الناتج فارغ.")
-            return outputFile
+            val savedUri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: throw IllegalStateException("تعذر إنشاء ملف في مجلد التنزيلات.")
+            try {
+                contentResolver.openOutputStream(savedUri)?.use { output ->
+                    BufferedInputStream(connection.inputStream).use { input -> input.copyTo(output) }
+                } ?: throw IllegalStateException("تعذر حفظ الملف الناتج.")
+                contentResolver.update(savedUri, ContentValues().apply {
+                    put(MediaStore.MediaColumns.IS_PENDING, 0)
+                }, null, null)
+                return savedUri
+            } catch (error: Exception) {
+                contentResolver.delete(savedUri, null, null)
+                throw error
+            }
         } finally {
             connection.disconnect()
         }
