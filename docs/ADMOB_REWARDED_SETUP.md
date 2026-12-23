@@ -1,40 +1,45 @@
-# PureVideo Rewarded Ads Integration
+# PureVideo AdMob Rewarded + Cloud Processing
 
-## Configured AdMob identifiers
+## AdMob configuration
 
 - Android package: `com.purevideo.offline`
-- AdMob App ID: `ca-app-pub-5788795477427268~5648279312`
+- App ID: `ca-app-pub-5788795477427268~5648279312`
 - Production Rewarded Ad Unit ID: `ca-app-pub-5788795477427268/6159928558`
 - Google test Rewarded Ad Unit ID: `/21775744923/example/rewarded`
+- Reward configured in AdMob: amount `1`, item `Reward`.
 
-The identifiers are public AdMob configuration values, not account credentials. They are stored as Gradle BuildConfig fields. Debug builds use Google's test ad unit; release builds select the production ad unit.
+These identifiers are public app configuration, not account credentials. Gradle uses the official Google test ad unit for debug builds and the production unit for release builds.
 
 ## Implemented in this branch
 
-- Added GMA Next-Gen Android SDK dependency `1.7.0`.
-- Added the AdMob app and rewarded-unit IDs to BuildConfig.
-- Added `RewardedAdsManager`, which initializes the SDK on a background thread, loads a rewarded ad only when the caller invokes `loadAfterConsent()`, uses Google's test ad unit in debug builds, and grants its callback only from Google's earned-reward event.
-- The manager does not automatically upload files and does not treat an ad reward as upload consent.
+- GMA Next-Gen SDK 1.7.0 initialization and rewarded-ad load/show flow.
+- A separate cloud-processing screen with explicit upload-consent dialog.
+- The backend creates a short-lived session and nonce before an ad is requested.
+- Android attaches the nonce to Google's signed SSV callback.
+- Android waits for the backend to validate Google's signature before opening the upload stream.
+- Backend verifies ECDSA signatures with Google's rotating public keys, checks this ad unit and reward configuration, blocks transaction replay, and grants a one-use 15-minute entitlement in Firestore.
+- The backend processes media with Demucs htdemucs on CPU and returns MP4/MP3.
+- Cloud results are saved to the device's Downloads/PureVideo folder.
+- Local processing remains separate, free, and ad-free.
 
-## Not yet implemented
+## Required deployment steps
 
-- The current Android UI has no cloud-processing choice or separate file-upload consent dialog.
-- No cloud processing endpoint/job API is connected to the Android app.
-- Reward callbacks are not verified server-side with AdMob Server-Side Verification (SSV).
-- Therefore this branch is an SDK/configuration integration, not a released or working cloud-processing feature. Do not call `loadAfterConsent()` until the UI has collected explicit cloud-processing and upload consent. Do not start an upload from the local reward callback alone.
+1. Follow [cloud_service/README.md](../cloud_service/README.md) to create Google Cloud resources and deploy the API to Cloud Run.
+2. Set the Android Gradle property `CLOUD_API_BASE_URL` to the deployed HTTPS origin when building the APK. It is blank by default, so the cloud screen remains disabled until a real endpoint is configured.
+3. In AdMob, open the Rewarded ad unit's advanced settings and enable Server-side verification.
+4. Set the callback URL to `https://YOUR_CLOUD_RUN_HOST/api/admob/ssv`, verify it in AdMob, and save.
+5. Build and test the debug APK with Google's test ad unit. Test SSV with AdMob's SSV test tool before using live ads.
+6. Only after end-to-end tests pass should the release APK use the production ad unit and deployed endpoint.
 
-## Required runtime flow before release
+## Safety and privacy guarantees
 
-1. User explicitly selects Cloud Processing.
-2. App explains that the selected file will be uploaded and obtains separate, explicit consent.
-3. Only after consent, call `RewardedAdsManager.loadAfterConsent()`.
-4. Show the loaded ad only after the user chooses to watch it.
-5. Grant a short-lived cloud-job authorization only after the SDK earned-reward callback; validate the reward server-side with SSV and a server-generated nonce before accepting a cloud job.
-6. Upload only after both consent and server-validated reward are confirmed.
-7. If the user declines, the ad is unavailable, or verification fails, do not upload; local processing remains available without ads.
+- No local file is uploaded merely by selecting it.
+- No file bytes are opened for upload before the user explicitly agrees to cloud processing and upload.
+- The SDK's client-side reward callback does not authorize upload. The backend must receive and verify Google's signed SSV callback first.
+- If the user cancels, the ad fails, the reward is not verified, or the cloud endpoint is unavailable, the app does not upload the file. Local processing remains available.
+- The backend stores temporary media only for processing and removes it after completion/failure. Firestore stores short-lived session state and transaction IDs for replay protection.
+- Cloud hosting has real CPU, memory, network and database costs. Rewarded-ad revenue is variable and is not guaranteed to cover them.
 
-## Google documentation
+## Current release status
 
-- [GMA Next-Gen setup](https://developers.google.com/admob/android/next-gen/quick-start)
-- [Rewarded ads: load and show](https://developers.google.com/admob/android/next-gen/rewarded/single-load)
-- [Server-side verification](https://developers.google.com/admob/android/next-gen/rewarded)
+The code and CI configuration are in this branch and PR #18. The cloud service is **not deployed**, the AdMob SSV callback URL is **not yet configured**, and no release APK has been built or device-tested from this integration. Do not publish as a working cloud feature until those deployment and verification steps are complete.
